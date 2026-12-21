@@ -29,9 +29,11 @@ flowchart TD
 - 研发工作流程：[`docs/workflow.md`](docs/workflow.md)
 - 开源项目调研与上游跟随策略：[`docs/research/open-source-landscape.md`](docs/research/open-source-landscape.md)
 - 技术路线调研（Android TV 改造 vs Linux + TV 应用）：[`docs/research/technical-routes.md`](docs/research/technical-routes.md)
+- 常驻 AI Bot 设计草案：[`docs/design/agent-runtime.md`](docs/design/agent-runtime.md)
+- Tool 系统设计草案：[`docs/design/tools.md`](docs/design/tools.md)
 - 上游项目台账：[`ledger/upstreams.md`](ledger/upstreams.md)
 - 工单与决策台账：[`ledger/`](ledger/)
 
 ## 状态
 
-项目处于立项阶段（2026-12-21 创建），能力与里程碑待逐步细化。
+项目处于立项与设计评审阶段（2026-12-21 创建），常驻 AI Bot 与 Tool 系统已有设计草案待评审，能力与里程碑待逐步细化。
