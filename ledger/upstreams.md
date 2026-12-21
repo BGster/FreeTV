@@ -26,7 +26,7 @@
 | `Guovin/iptv-api` | 自动同步源 | 源生成参考 | Other | 26,703 | 2026-10-14 | 候选 | Releases + commits | — | 待定 | 2026-12-21 | 2026-12-28 |
 | `youhunwl/TVAPP` | 应用源 | 参考 | Apache-2.0 | 31,712 | 2026-12-21 | 候选 | Releases + commits | — | 待定 | 2026-12-21 | 2026-12-28 |
 | `ersinkoc/phonebox` | 旧手机改造同题 | 架构拆解 | MIT | 18,784 | 2026-12-21 | 候选 | Releases + commits | — | 待定 | 2026-12-21 | 2026-12-28 |
-| `LeanBitLab/LtvLauncher` | TV 桌面 | 集成/参考 | GPL-3.0 | 536 | 2026-12-21 | 候选 | Releases + commits | — | 待定 | 2026-12-21 | 2026-12-28 |
+| `leanbitlab-org/LtvLauncher` | TV 桌面 | 集成/参考（GPL 外置） | GPL-3.0 | 536 | 2026-12-21 | 候选 | Releases + commits | — | 待定 | 2026-12-21 | 2026-12-28 |
 | `Null9797/halo-tv` | TV 桌面 | 观察 | Other | 1,796 | 2026-12-21 | 候选 | Releases + commits | — | 待定 | 2026-12-21 | 2026-12-28 |
 | `cheipstudio-cmyk/cheip-os` | Linux 手机（旧手机复活） | 架构参考 | GPL-3.0 | 1,406 | 2026-12-11 | 候选 | Releases + commits | — | 待定 | 2026-12-21 | 2026-12-28 |
 | `WayDroid-ATV/waydroid-androidtv-builds` | Linux + Android TV 容器 | 参考 | GPL-3.0 | 640 | 2026-04-04 | 候选 | Releases + commits | — | 待定 | 2026-12-21 | 2026-12-28 |
@@ -36,6 +36,8 @@
 | `xbmc/xbmc` | Linux/Android 媒体中心 | 参考/集成 | GPL-2.0 | 21,653 | 2026-12-21 | 候选 | Releases + commits | — | 待定 | 2026-12-21 | 2026-12-28 |
 
 ## 变更记录
+
+- 2026-12-21：Agent 设计调研核验更正 `LtvLauncher` 仓库归属为 `leanbitlab-org/LtvLauncher`；设计新增参考见 [`docs/design/agent-runtime.md`](../docs/design/agent-runtime.md) §10。
 
 - 2026-12-21：补充技术路线候选 6 项（cheip-os、Waydroid-ATV、plasma-bigscreen、treble_aosp、flutter_tv、xbmc），见 [`docs/research/technical-routes.md`](../docs/research/technical-routes.md)。
 
