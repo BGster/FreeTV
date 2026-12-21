@@ -1,42 +1,43 @@
 # FreeTV
 
-FreeTV 是一个高自由度、高易用性、高兼容性的开源 **AI 电视盒子与复古游戏系统**：把闲置旧手机改造成电视盒子、掌机或客厅游戏主机。
+FreeTV 是一个高自由度、高易用性、高兼容性的开源 **AI 电视盒子系统**：把闲置旧手机改造成电视盒子，并提供随系统常驻的 AI 助手「小飞」（语音/遥控/远程）。
 
 - **高自由度**：开源、可定制，尽量复用、改造和集成成熟开源项目。
-- **高易用性**：刷机适配、调试、片源同步、遥控、语音开箱即用。
-- **高兼容性**：底层抽象隔离机型差异，新机型通过扩展接口接入。
+- **高易用性**：面向旧手机低成本改造，优先复用 Orca、ADB/Intent、系统 TTS 等现成能力。
+- **高兼容性**：底层只保留真实扩展点，机型差异通过最小接口按需适配。
 
-## 核心能力
+## 当前重点（2026-12-21 最小化收敛）
 
-| 能力 | 说明 |
-| --- | --- |
-| 快速刷机适配 | 降低新机型刷机与适配成本：设备识别、刷写初始化、适配流程模板化 |
-| 调试接口 | 统一日志、shell、无线调试、录屏、性能采集等调试入口 |
-| 自动同步源 | 自动同步片源、应用、系统组件与配置源 |
-| 远程控制 | 多端遥控：按键、触控、文本输入、应用控制 |
-| 语音控制 | 语音采集、识别与自然语言指令执行 |
-| 底层抽象层 | 稳定的机型扩展接口，同时支持硬件实现与软件实现 |
-| 游戏系统 | 统一游戏库、RetroArch/libretro 模拟、手柄与存档管理；作为一等能力与电视、Bot 协同 |
+当前按「**最小开发、降低复杂度、聚焦重点、不自研已有能力**」推进：
+
+- **阶段 0 只做一条离线最小闭环**：Android TV AVD/QEMU 上，「打开 B 站搜流浪地球」→ 输入/脚本化 Planner（或可选宿主机 `orca serve`）→ 5 个最小工具（`app.launch`、`media.search_play`、`device.set_volume`、`ui.notify`、`screen.observe`）→ mock TV/媒体动作 → TTS/日志 + JSONL 审计。
+- **不先造重型框架**：阶段 0 没有 `freetv-agentd` 常驻守护/前台服务/插件宿主/多端确认 App/本地小模型/常驻唤醒；云端 LLM 默认关闭；第三方外部 MCP 阶段 0–2 不接入。
+- **游戏不是当前重点**：最小开发，阶段 0/1 不开发专用代码；需要时直接安装 RetroArch（官方 MCP 如目标构建支持则由用户手动使用，不做 FreeTV 适配层/Game App/插件/自研 MCP）。
+- **其余能力按真实需求延后/逐项加入**：刷机适配、调试接口、同步源、真实媒体适配、手机远程控制、Linux 第二后端等均不拖慢阶段 0 MVP。
+
+长期能力方向（非阶段 0 必建清单）：
 
 ```mermaid
-flowchart TD
-    U[上层能力：刷机适配 / 调试接口 / 自动同步源 / 远程控制 / 语音控制 / 游戏系统]
-    U --> A[底层抽象接口层：机型扩展点]
-    A --> H[硬件实现]
-    A --> S[软件实现]
+flowchart LR
+    U[阶段0 最小闭环：输入 → Planner → 5 工具 → Demo TV/媒体 → 反馈/审计]
+    U --> I[最小扩展接口：Planner / Tool Gateway / DeviceTransport]
+    I --> A[阶段0 唯一实现：ADB + Intent]
+    I -.按需.-> L[Linux/真机/其他后端]
 ```
 
-- 项目目标与范围：[`docs/goals.md`](docs/goals.md)
+## 文档
+
+- 项目目标与阶段：[`docs/goals.md`](docs/goals.md)
 - 研发工作流程：[`docs/workflow.md`](docs/workflow.md)
+- 最小化 Agent 运行时设计（阶段 0 AVD 闭环）：[`docs/design/agent-runtime.md`](docs/design/agent-runtime.md)
+- Tool 系统设计（阶段 0 最小 5 工具 + 按需候选）：[`docs/design/tools.md`](docs/design/tools.md)
+- 游戏方向说明（非重点、最小开发）：[`docs/design/gaming.md`](docs/design/gaming.md)
 - 开源项目调研与上游跟随策略：[`docs/research/open-source-landscape.md`](docs/research/open-source-landscape.md)
 - 技术路线调研（Android TV 改造 vs Linux + TV 应用）：[`docs/research/technical-routes.md`](docs/research/technical-routes.md)
-- 参考系统调研（EmuELEC、Batocera、CoreELEC、LibreELEC 等）：[`docs/research/reference-systems.md`](docs/research/reference-systems.md)
-- 常驻 AI Bot 设计（评审定稿，助手「小飞」）：[`docs/design/agent-runtime.md`](docs/design/agent-runtime.md)
-- Tool 系统设计（评审定稿）：[`docs/design/tools.md`](docs/design/tools.md)
-- 游戏系统设计（评审定稿）：[`docs/design/gaming.md`](docs/design/gaming.md)
+- 参考系统调研（背景参考，不据此排期）：[`docs/research/reference-systems.md`](docs/research/reference-systems.md)
 - 上游项目台账：[`ledger/upstreams.md`](ledger/upstreams.md)
-- 工单与决策台账：[`ledger/`](ledger/)
+- 工单与决策台账：[`ledger/`](ledger/)、[`ledger/decisions.md`](ledger/decisions.md)
 
 ## 状态
 
-项目处于立项与阶段 0 实施准备阶段（2026-12-21 创建）。常驻 AI Bot、Tool 系统与一等游戏能力设计评审已完成，七项决定已写入 [`ledger/decisions.md`](ledger/decisions.md)，可进入阶段 0 AVD/QEMU 最小闭环实现；首个游戏真机仍待阶段 1 前选定。
+项目处于立项与阶段 0 最小闭环实施准备阶段（2026-12-21）。全系统最小化复盘与最终设计已落入 [`ledger/decisions.md`](ledger/decisions.md) 和工单 [`ledger/tickets/agent-design.md`](ledger/tickets/agent-design.md)：阶段 0 仅验收 AVD 断网最小链路；游戏降级为非重点/deferred；更多工具、R3 确认、真机常驻、Linux/云/外部 MCP 均由真实验收需求触发后再立项。

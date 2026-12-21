@@ -1,13 +1,20 @@
 # 技术路线调研：Android TV 系统改造 vs Linux + TV 应用
 
 - **日期**：2026-12-21
-- **状态**：已完成调研；**2026-12-21 用户确认采用「A1 主 + B1 次」（推荐方案）**，决策见 `ledger/decisions.md`
+- **状态**：路线调研完成，用户确认长期方向为「A1 主 + B1 次」（`ledger/decisions.md`）。**2026-12-21 全系统最小化最终收敛**：路线判断保留，但阶段 0 只做 Android TV AVD 上的 Agent 离线最小闭环；不预建刷机镜像、Linux 后端、完整 Launcher 或 Android/Linux 双后端接口矩阵，后续均由真实需求触发。
+
+## 0. 当前采用边界（2026-12-21 最终版）
+
+- **阶段 0**：仅 Android TV AVD/QEMU + 宿主机脚本 Planner（可选 `orca serve`）+ 薄 ADB/Intent 网关 + 5 个工具（`app.launch`、`media.search_play`、`device.set_volume`、`ui.notify`、`screen.observe`），见 [`agent-runtime.md`](../design/agent-runtime.md)。
+- **A1/B1 定位**：A1（Android TV 系统改造）是长期主线、B1（Linux）是后续第二后端；两者都不进入阶段 0 验收，不先铺开跨 OS 接口。阶段 0 只有一个最小 `DeviceTransport` 实现（ADB/Intent 固定模板）。
+- **刷机/桌面/远程调试**：fastboot/EDL/BROM、MTK/高通刷机、完整 Launcher、scrcpy Web 台、手机 App/Web 远程控制均延后；人工调试可用 ADB/`scrcpy`，不向 Agent 暴露任意 shell/root/刷机能力。
+- 下文路线对比、GitHub 快照与硬件约束保留作为长期选型依据；旧“阶段 0 验证桌面+scrcpy+sherpa / 阶段 1 刷机”推进顺序已作废。
 - **问题**：把旧手机变成 AI 电视盒子，是「直接开发/改造一个 TV 系统」，还是「先刷 Linux 再装 TV 应用」？
 - **检索方法**：GitHub 优先（`gh search repos` / `gh api` 核验 stars、license、最近推送），网页检索补官方发布与社区现状；数据为 2026-12-21 快照。
 
 ## 1. 结论摘要
 
-- **两条路线都成立，但不必二选一**：建议以**路线 A（Android 系 TV 系统改造）为主线**，**路线 B（Linux + TV 应用）为第二后端/长期方向**。底层抽象层按「设备能力接口」设计，上层能力不绑定 OS，Android 与 Linux 各提供一套实现——这与 FreeTV「硬件实现 + 软件实现」的既有架构天然一致。
+- **长期不二选一，当前只走最小验证**：以**路线 A（Android 系 TV 系统改造）为长期主线**、**路线 B（Linux + TV 应用）为第二后端**；但阶段 0 只验证 AVD 上的 Agent 离线最小闭环，不预建双后端抽象矩阵。后续引入新后端时再落最小 `DeviceTransport` 接口。
 - **推荐主线 A 的理由**：老手机驱动与硬件兼容靠 Android 厂商 HAL 兜底；Android TV 应用/片源生态最成熟（TVBox、FongMi/TV、IPTV、Jellyfin 客户端等）；FreeTV 的刷机/调试/远程控制（fastboot/EDL/BROM、ADB、scrcpy）全部原生面向 Android。改造起点可复用 **LineageOS 24（Android 17，2026-10 发布，约 175 台设备）+ Android TV 目标 / GSI**，而不是从零写系统。
 - **不建议一上来就 AOSP 从零造 TV 系统**：系统代码量、机型维护、安全补丁成本极高；更务实的是「**LineageOS/AOSP TV 底座 + FreeTV 桌面/AI/服务层 + 适配层**」。甚至可先做「**不刷机的 TV Launcher + 设备管理 App**」（A0 形态，phonebox/LtvLauncher/Projectivy 同类）作为最低门槛验证，再升级到刷机版。
 - **路线 B 的真实价值**：完全开源可控、极低配友好（`cheip-os` 在 1GB 内存上跑 Rust 桌面）、Linux AI 工具链（llama.cpp / whisper.cpp / sherpa-onnx / Python）最顺；代表生态 2026 年仍在进步（postmarketOS 于 2026-09-27 更名 **Nura**，约 458 个设备型号可启动，Ubuntu Touch 24.04 支持 100+ 机型）。但**门槛与风险明显更高**：每台机型要内核/驱动移植（Nura 只有少数机型进入 Main/日常可用级），Android 应用只能靠 Waydroid（依赖 binder，Android TV 版 Waydroid 镜像当前主要面向 x86-64 PC），电视桌面壳生态还很早期（Plasma Bigscreen、Kodi、flutter_tv、LinuxTV 均小众）。
@@ -75,18 +82,19 @@
 - **Plasma Bigscreen**：2026 年仍在维护并随 KDE Plasma 6.7 获得更新（2026-12 有媒体实测文章），但定位仍是极客/DIY。
 - **旧手机视频输出**：手机需支持 USB-C **DisplayPort Alt Mode**（或旧机 MHL / 无线投屏）；多数中低端机未实现，是两条路线的共同硬件约束。
 
-## 5. 推荐路径（2026-12-21 已确认：A1 主 + B1 次）
+## 5. 演进路径（2026-12-21 已确认长期方向；最终按最小化节奏推进）
 
-1. **先确认路线组合**：主线 A1（Android TV 系统改造，可先用 A0/A2 降低门槛）+ 预留 B1 作为第二后端；抽象层在 v0 就定义跨 OS 的设备能力接口（显示、输入、音频、存储、包管理、调试、刷机、网络/源同步、语音采集与 AI 执行）。
-2. **阶段 0（PoC，QEMU/AVD）**：用 Android AVD 验证 FreeTV 桌面 + scrcpy 控制 + sherpa-onnx 语音闭环；同时挑 1 台支持视频输出、BL 可解锁的真机做 LineageOS TV/GSI 可行性验证。
-3. **阶段 1（MVP，Android 主线）**：基于 LineageOS（或 AOSP TV）做 TV 化底座 + FreeTV 桌面/AI 服务；沿用现成刷机链路（fastboot / EDL / BROM）做「快速刷机适配」。
-4. **阶段 2（Linux 第二后端预研）**：在 QEMU arm64 上跑 Nura/Ubuntu Touch 镜像，评估 Plasma Bigscreen/Kodi/flutter_tv + Waydroid 组合，接入同一套抽象接口。
-5. **持续跟踪**：将 `cheip-os`、`plasma-bigscreen`、`Waydroid-ATV`、`flutter_tv`、`ponces/treble_aosp` 等加入 `ledger/upstreams.md`，按既定每周巡检跟随。
+1. **阶段 0（当前，AVD 离线最小闭环）**：Android TV AVD/QEMU + 宿主机脚本 Planner（可选 `orca serve`）+ 薄 ADB/Intent 网关 + 5 个最小工具 + mock Demo TV/媒体 App + TTS/日志/JSONL 审计；不造桌面/刷机/常驻服务，不要求真机。
+2. **阶段 1（真机可用，选定一台旧手机后）**：做最小 TV 入口、按键说话 ASR/TTS 与低内存/冷启动验证；届时再评估在 TV App 内嵌轻量网关，不预建通用插件/前台服务体系。
+3. **阶段 2（按真实需求扩工具/能力）**：每次只加经过真实场景验证的工具或薄适配（设置、同步源、媒体适配等）；R3 确认体系与多端入口此时再设计，不预建手机 App/随机码系统。
+4. **阶段 3+（可选后端/生态）**：需要时再验证 A1 系统改造/刷机、B1 Linux 第二后端（Nura/Ubuntu Touch + Plasma Bigscreen/Kodi/flutter_tv + Waydroid）、局域网多端、云 Provider 或插件/MCP 扩展；每项单独立项提案。
+5. **跟踪**：`cheip-os`、`plasma-bigscreen`、`Waydroid-ATV`、`flutter_tv`、`ponces/treble_aosp` 等保留在 [`ledger/upstreams.md`](../../ledger/upstreams.md) 作为候选，不据此提前开发；正式引入时再补版本、复用边界与薄适配。
 
 ## 6. 风险与待验证问题
 
 - **机型准入**：视频输出（DP Alt Mode/MHL）、bootloader 可解锁、SoC 是否在 LineageOS/Nura 支持列表、是否 Project Treble（≥Android 8）。
-- **A1 具体形态**：LineageOS 官方 TV 构建主要面向 TV Box/开发板；手机做 TV 化需要选型/自构建（GSI 或设备树），需在 QEMU + 真机做 spike 验证。
+- **阶段 0 不验证硬件**：AVD/QEMU 作为软件实现先行；真机准入项（视频输出、bootloader、SoC 支持）在阶段 1 选定真机后再逐项验证，不拖慢阶段 0。
+- **A1 具体形态**：LineageOS 官方 TV 构建主要面向 TV Box/开发板；手机做 TV 化需要选型/自构建（GSI 或设备树），需在后续 spike + 真机验证。
 - **B1 日常可用性**：Nura 的 458 型号里 Main/日常级占比小；GPU 硬解、音频路由、HDMI 输出需逐机确认。
 - **DRM/流媒体**：Widevine 等级（L3 vs L1）限制 Netflix 等高清流媒体，两条路线都受影响。
 - **Android TV 应用在 ARM Linux 上**：Waydroid-ATV 镜像当前以 x86-64 为主，ARM 手机上行不行需单独验证。

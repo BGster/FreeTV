@@ -4,7 +4,7 @@
 
 | feature | 标题 | 状态 | 最近更新 |
 | --- | --- | --- | --- |
-| [`agent-design`](agent-design.md) | 常驻 AI Bot 与 Tool 系统设计 | 评审完成，可进入阶段 0 实现 | 2026-12-21 |
+| [`agent-design`](agent-design.md) | Agent / Tool 最小化设计与全系统收敛（游戏 deferred） | 设计收敛完成（最终版），待阶段 0 AVD 最小闭环实现 | 2026-12-21 |
 | [`technical-routes`](technical-routes.md) | 技术路线调研：Android TV 系统改造 vs Linux + TV 应用 | 完成 | 2026-12-21 |
 | [`open-source-landscape`](open-source-landscape.md) | 开源项目调研：可复用地图与上游跟随策略 | 完成 | 2026-12-21 |
 

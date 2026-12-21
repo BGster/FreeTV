@@ -2,26 +2,38 @@
 
 按时间倒序记录全局决策与流程变更。
 
-## 2026-12-21 · Agent / 游戏系统设计评审定稿
+## 2026-12-21 · 全系统最小化复盘与最终定稿（取代同日前序评审稿）
 
-**决定（用户评审逐项拍板）**：
-1. **默认规划 Provider 选 A**：默认链为「本地规则 → 本机/局域网 Orca → 云端（默认关闭、手动开启）」。旧手机不运行本地小模型，不把它列为活跃层或阶段交付；仅在 Agent Provider 接口保留远期可选槽位。理由：优先离线规则闭环，复用现有 Orca 的 Bot/MCP 能力，避免 2–8GB 设备承担本地模型内存、热与维护成本，云端保持显式授权。
-2. **Orca 边界选 A**：Android 旧手机只跑轻量 `freetv-agentd` + 本地 Policy/工具网关，按需连接本机/局域网 Orca；Linux/PC 盒子内置 `orca serve` 作为控制面。不采用 Android 直接运行 Orca CLI 作为本机控制面。理由：设备执行与权限决策留在本地，控制面复用但不在受限旧手机复制重型运行时。
-3. **语音唤醒选 A，助手名「小飞」**：默认按键/遥控器唤醒说话，常驻监听默认关闭、按需手动开启；阶段 0 用按键说话验证，常驻 KWS 不是默认验收项。理由：默认减少麦克风常驻带来的隐私、功耗与误唤醒，保留明确可用的无障碍入口。
-4. **外部 MCP 选 A**：阶段 0–2 仅开放 FreeTV 内置工具，不接第三方外部 MCP server；后续确需接入时走只读白名单 + 管理员逐项授权。保留 FreeTV 通过 MCP server 向 Orca 暴露自身工具。理由：先固定工具契约、权限与审计面，避免第三方工具扩大执行风险，同时不损失 Orca 复用价值。
-5. **高危确认选 C**：R3 以管理员手机端确认为主，电视随机码 + 遥控器为备用，备用通道默认关闭、需单独开启；R4 始终禁止（任意 shell/root、刷机、恢复出厂等）。理由：高危授权绑定管理员与短时令牌，电视物理可达不等于管理员授权，且保留可控的无手机应急路径。
-6. **媒体行为选 A**：`media.search_play` 高置信匹配直接播放最佳结果，模糊或多候选时列出候选并允许“第几个”选择；APK 侧载/`app.install` 为 R3，FreeTV 或已知应用常规 `apply_updates` 为 R2，整机系统 OTA 与未知包为 R3。理由：减少高置信播放的无效轮次，保留歧义纠正；按来源与影响范围而非“更新”名称统一定级。
-7. **游戏采用推荐方案**：阶段 0/1 由 `game.launch` 拉起已安装外置 RetroArch；独立 GPL Game Host 放后续阶段 B；阶段 0/1 Linux 不引入 EmulationStation/Pegasus，统一入口为 FreeTV 游戏库；首批核心 NES/SNES/GBA/世嘉 MD/PS1，PSP/N64 等真机验证后再定。首个真机待定，阶段 0 用 AVD/QEMU，阶段 1 前选定一台。理由：先复用成熟引擎验证统一游戏库、会话、手柄与工具闭环，避免多前端重复数据与权限体系，不在未验收机型上承诺重型核心。
+**背景**：用户明确总原则为「最小开发、降低复杂度、聚焦重点、不自研已有能力」，要求通盘审查设计而不是只砍游戏。本小节是 2026-12-21 设计评审的最终版；同日前序评审稿中关于 `freetv-agentd`、管理员手机确认、游戏方案等表述均被本小节取代。
 
-**落档范围**：[`agent-runtime.md`](../docs/design/agent-runtime.md)、[`tools.md`](../docs/design/tools.md)、[`gaming.md`](../docs/design/gaming.md)、[`reference-systems.md`](../docs/research/reference-systems.md)、[`agent-design.md`](tickets/agent-design.md) 与 [`README.md`](../README.md)。
+**保留的用户已拍板方向**：
+1. **默认规划链**：本地确定性规则/脚本 → 本机/局域网 Orca → 云端（默认关闭、手动开启）；旧手机不做本地小模型，不做多层 Provider 路由器。
+2. **语音与助手**：助手名「小飞」；默认按键/遥控器说话，常驻唤醒默认关闭、阶段 0 不做常驻 KWS；阶段 0 以文本/按键注入为硬门禁，宿主机 `sherpa-onnx` 固定 WAV 离线 ASR 可选。
+3. **外部 MCP**：阶段 0–2 仅开放 FreeTV 内置工具，不接第三方外部 MCP server；FreeTV 自身通过 MCP server 向 Orca 暴露工具。后续确需接入时另立项做白名单与授权。
+4. **媒体行为**：`media.search_play` 高置信匹配直接播放最佳结果，模糊/多候选返回候选列表并支持「第二个」式选择。
 
-**后续约束**：后续实现若发现 Orca 接口、Android 能力或真机性能推翻前提，新增决策并说明替代关系，不直接改写本条历史记录。
+**最终收敛（砍掉 / 延后 / 保留）**：
+- **砍掉（阶段 0 不做）**：`freetv-agentd` 常驻守护、Android 前台服务/开机自启/Module Supervisor、Rust 核心、多层 Provider/内存分档/独立 Policy 引擎、旧手机本地小模型、常驻 KWS、管理员手机 App/随机码/多端确认体系、重型工具目录（原几十个工具与 700 行 schema）、独立 Game Host/Game App/游戏插件/自研 Game MCP/适配层、阶段 0 的第三方外部 MCP 与插件宿主。
+- **阶段 0 采用极简形态**：Android TV AVD + 宿主机 `scripted` 规则 Planner（离线硬门禁）或可选本机 `orca serve` + **宿主机薄 MCP/ADB 工具网关** + 最小 Demo TV App；不要求 AVD 内常驻进程或开机启动。真正需要脱离宿主机时（阶段 1+ 真机）再评估在 TV App 内嵌轻量网关；Linux 盒子继续以 `orca serve` 为控制面。
+- **权限与确认**：R0/R1 自动；R2 阶段 0 用宿主机终端人工确认（30s 超时拒绝），不造电视/手机确认 App；R3 阶段 0–1 不注册、直接 `POLICY_BLOCKED`，阶段 2+ 按需再设计管理员/人工确认；R4 永远禁止 Agent（任意 shell/root、刷机、恢复出厂、凭据访问等）。screencap/scrcpy 仅人工调试，不注册为 shell/任意调试工具。
+- **工具最小集**：阶段 0 只有 5 个工具——`app.launch`、`media.search_play`、`device.set_volume`、`ui.notify`、`screen.observe`；内部静态 manifest + MCP/OpenAI 导出命名适配（点转下划线）；其余工具仅保留「按需再加」候选表。`game.*` 从核心工具文档删除。
+- **游戏最终版（此前方案全部作废）**：游戏不是当前重点，最小开发——阶段 0/1 **不开发任何游戏专用代码、不设游戏验收**；需要时直接安装 RetroArch。RetroArch 官方 master 文档已有内嵌 MCP Server（默认关闭、本机 `127.0.0.1:55357`、Bearer token，Streamable HTTP），但最新正式 release v1.22.2（2025-11-20）早于该特性，目标构建是否包含待验证；需要时由用户手动开启并用通用 MCP 客户端直接连接，**不做 FreeTV 适配层/Game App/插件壳/Game Host/自研 Game MCP**。首个真机、核心清单等旧游戏待定项全部 deferred。
+- **延后（真实需求出现再单独立项）**：设备侧常驻网关/前台服务（阶段 1+ 按真机需求）、R3 确认体系（阶段 2+）、真实媒体/同步源/设置适配器（TVBox/FongMi、Jellyfin、Kodi、Obtainium 类）、Linux 第二后端、云 Provider/外部 MCP/插件 SDK/多 App 生态（阶段 3+）、云同步、镜像更新/OTA、遥测、复杂权限/审计/加密/多用户、长期记忆/向量库、手机 App/Web 远程控制。
+- **保留的扩展接口**：`Planner`（`scripted`/`orca`/显式云端）、`Tool Gateway` 静态 manifest+JSON Schema+Policy/人工确认+JSONL 审计、`DeviceTransport`（阶段 0 仅 ADB/Intent 模板）、本地 `prefs.json`；接口最小但可替换，不预建框架。
+- **阶段重排**：阶段 0 只验收 AVD 断网一条链路（输入→Planner→5 工具→mock 动作→TTS/日志→审计）；阶段 1 选定一台真机做按键说话/最小 TV 入口与低内存验证；阶段 2 按真实反馈逐项加工具/确认能力；阶段 3 才考虑 Linux/云/外部 MCP。
+
+**理由**：先以最少代码验证真实闭环、复用 Orca/ADB/Intent/系统 TTS，避免为未来假设拖慢 MVP；把安全边界留在薄网关的静态规则与人工确认，成本最低且可审计。
+**否决方案**：先造设备侧守护/插件平台（周期与维护成本高、无真机证据）；继续保留几十个未验证工具和游戏平台（偏离当前重点）；由 LLM 自行判断/确认高风险操作或直接暴露 shell（不可接受）。
+
+**落档范围**：[`agent-runtime.md`](../docs/design/agent-runtime.md)、[`tools.md`](../docs/design/tools.md)、[`gaming.md`](../docs/design/gaming.md)、[`reference-systems.md`](../docs/research/reference-systems.md)、[`technical-routes.md`](../docs/research/technical-routes.md)、[`open-source-landscape.md`](../docs/research/open-source-landscape.md)、[`upstreams.md`](upstreams.md)、[`goals.md`](../docs/goals.md)、[`workflow.md`](../docs/workflow.md)、[`agent-design.md`](tickets/agent-design.md)、[`README.md`](../README.md)。
+**后续约束**：后续实现若发现 Orca 接口、Android 能力或真机性能推翻前提，新增决策并说明替代关系；不恢复上述已砍/延后项，除非有明确需求与最小验证。
 
 ---
 
 ## 2026-12-21 技术路线选型：A1 主线（Android TV 改造）+ B1 第二后端（Linux）
 
 - **决定**：用户确认采用「A1 主 + B1 次」：主线改造现成 Android 发行版（LineageOS/AOSP TV 底座 + FreeTV 桌面/AI/服务层 + 适配层），A0 不刷机 Launcher、A2 Treble GSI 作为降低门槛的形态；Linux（Nura/原 postmarketOS、Ubuntu Touch + Plasma Bigscreen/Kodi/flutter_tv，Waydroid 补 Android 应用）作为抽象层的第二后端长期预研，与 Android 共用跨 OS 设备能力接口抽象层。
+- **执行节奏注记（2026-12-21 最终收敛）**：上述路线保留为长期判型；阶段 0 不验证桌面/scrcpy/真机刷机，不预建双后端接口矩阵，具体按顶部「全系统最小化复盘与最终定稿」执行。
 - **理由**：Android 侧驱动/HAL、TV 应用生态与 ADB/scrcpy/fastboot/EDL 调试刷机链路最成熟；Linux 侧可控、对低配与 AI 友好，但机型移植和生态是硬瓶颈；抽象层设计让两者可统一接入。初期继续先用 Android 模拟器（AVD/QEMU）验证桌面、scrcpy、sherpa-onnx，并挑 1 台真机做刷机/部署 spike。
 - **否决方案**：从零造 AOSP TV 系统（体量与维护成本过高）；纯 Linux 作为唯一主线（兼容与生态风险过大）；只做不刷机 Launcher（系统能力上限低，仅保留为 A0 低成本形态）。
 - **调研产物**：`docs/research/technical-routes.md`；工单 `ledger/tickets/technical-routes.md`。
@@ -29,6 +41,7 @@
 ## 2026-12-21 开源复用与上游跟随策略
 
 - **决定**：开源项目检索以 GitHub 为主（`gh search repos` / `gh api` 核验 stars、license、活跃度、archived），网页搜索补充；复用策略为核心能力优先选 Apache-2.0 / MIT / BSD 项目并直接集成，GPL/AGPL 以独立进程或外置工具集成，无 license/闭源仅参考交互不复制代码；采用适配层隔离上游 API，并建立 `ledger/upstreams.md` 台账 + 每周巡检上游 Releases/commits + 每季度重跑调研。
+- **执行节奏注记（2026-12-21 最终收敛）**：许可底线保留；巡检改为按需、仅在引入具体项目时做薄隔离，不预建通用适配层，按顶部最小化复盘与最新调研文档执行。
 - **理由**：降低合规与升级牵连风险，满足「持续跟随上游更新并适配」的要求。
 - **否决方案**：直接耦合上游代码到业务层（许可不可控、升级成本高）；只做一次性调研不建跟踪台账（无法持续跟随）。
 - **调研产物**：`docs/research/open-source-landscape.md`；工单 `ledger/tickets/open-source-landscape.md`。

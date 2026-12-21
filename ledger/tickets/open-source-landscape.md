@@ -17,7 +17,8 @@ feature: open-source-landscape
 
 - **复用优先 + 适配层隔离**：核心能力优先集成 Apache-2.0 / MIT / BSD 项目；GPL/AGPL 以独立进程/外置工具方式集成；无 license 仅参考。理由：降低合规风险、保证可长期跟随上游升级。否决方案：每个项目直接耦合进核心代码（上游升级会牵连业务层，且许可不可控）。
 - **QEMU 路线本机用 Android AVD**：macOS arm64 直接使用 Google Android Emulator（基于 QEMU，HVF），不自行编译 QEMU；Linux 主机上的 Waydroid/Redroid/Cuttlefish 仅作后续软件实现参考。
-- **上游跟随机制**：`ledger/upstreams.md` 台账 + 每周巡检 Releases/commits + 适配层隔离 + 季度重调研。
+- **上游跟随机制**：按需维护 `ledger/upstreams.md` 台账并在引入/评估前核验 Releases/commits；仅为实际引入项做薄边界隔离，阶段 0 不启用自动巡检。
+  - **2026-12-21 最小化收敛注记**：旧“每周巡检/季度重调研/预建适配层”方案已收敛，详见 [`open-source-landscape.md`](../../docs/research/open-source-landscape.md)。
 - 详细清单与理由：[`docs/research/open-source-landscape.md`](../../docs/research/open-source-landscape.md)。
 
 ## 证据与 commit

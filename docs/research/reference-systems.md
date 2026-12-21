@@ -1,12 +1,12 @@
 # FreeTV 参考系统调研：游戏、媒体与常驻服务
 
-> 状态：调研完成；2026-12-21 Agent / 游戏系统评审结论已同步，技术事实后续按上游台账巡检。核验日期：2026-12-21。
+> 状态：**背景参考，不据此排期**（2026-12-21 最终收敛）。游戏方向当前非重点、采用最小开发：阶段 0/1 不开发游戏专用代码、不做 FreeTV 游戏前端/统一游戏库/Game App/插件/Game Host/适配层，需要时直接安装 RetroArch（官方 MCP 若目标构建支持则由用户手动使用）。下文涉及 FreeTV 游戏库、外挂引擎、Game Host 等均为历史调研设想，已作废；仅保留上游事实与工程经验参考。
 > 方法：GitHub 仓库元数据、README、构建入口与 License 为主；官网只补未发布在 GitHub Releases 的版本信息。Star 和最近推送是活跃度快照，不代表适配质量。
 
 ## 结论先行
 
 1. **FreeTV 不应从 EmuELEC、Batocera 或 Lakka fork 出一个新发行版。** 它们解决的是“整块板卡启动后只运行游戏/媒体”的问题；FreeTV 还要同时承接旧手机 Android 主线、桌面、媒体、常驻 bot、双后端与远程控制，直接换底座会丢失主线能力。
-2. **游戏采用“统一游戏库 + 外置 RetroArch（阶段 0/1）→ 后续独立 GPL Game Host + RetroArch/libretro 生态”的路线。** 优先复用核心清单、设备配置、手柄映射、性能档位与 `/userdata` 数据布局经验；FreeTV 通过协议调用外置引擎/独立进程，不把整套 GPL 发行版链入桌面或 Agent。
+2. **游戏当前不是 FreeTV 重点，仅作背景参考。** 如果用户要玩游戏，直接安装 RetroArch 即可；FreeTV 不建设统一游戏库、不开发 Game Host/前端/插件/适配层。下列发行版的构建、自启、手柄与镜像经验只作为长期 Linux/硬件改造背景资料，不构成当前架构或排期承诺。
 3. **EmuELEC 是最贴近 FreeTV 目标的参考，不是可直接复用的 Android 方案。** 它证明 Amlogic 低成本盒子上“游戏前端 + libretro + 自启 + 可更新镜像”可行；但当前主仓为 aarch64、明确不再包含 Kodi，也不提供旧手机 Android 应用兼容路径。
 4. **Batocera 是设备工程与持续运营的主要样板，Lakka 是极简运行链路样板。** 前者适合借鉴板卡/SoC 分层、构建与升级，后者适合借鉴 RetroArch 直接自启和最小依赖；CoreELEC/LibreELEC 主要补媒体与 Linux 镜像底座。
 5. **Recalbox 只能做架构观察，不能把其发行版原创代码默认纳入商业产品。** 当前 GitLab License 明确限制销售和商业使用。RetroPie 更适合借鉴安装脚本与配置生成，不适合作为 FreeTV 镜像底座。
@@ -53,8 +53,8 @@
 
 - [README](https://github.com/libretro/Lakka-LibreELEC#readme) 明确系统是 LibreELEC 系轻量发行版，直接运行 RetroArch；设备项目还覆盖 Ayn/Odin 等手持设备。
 - [`retroarch-autostart.service`](https://github.com/libretro/Lakka-LibreELEC/tree/master/packages/lakka/retroarch_base/retroarch/system.d) 与 `lakka-update.sh` 是最小自启和升级参考。
-- **适用**：验证 FreeTV Linux Game Host 的最小依赖、RetroArch 菜单和 libretro 输入/音视频路径。
-- **不适用**：把 RetroArch 当整个系统唯一 UI 会绕开 FreeTV 的统一游戏库、媒体、Agent 与权限审计；因此 RetroArch 应是受管引擎，不是产品边界。
+- **适用（仅背景参考）**：了解轻量 Linux 镜像中 RetroArch 的最小依赖、自启与输入/音视频路径；FreeTV 当前不集成、不排期。
+- **不适用**：把 RetroArch 或任何游戏前端当 FreeTV 的产品边界/统一入口；游戏由用户自行安装使用，FreeTV 核心不承载游戏业务。
 
 ### Recalbox
 
@@ -74,11 +74,11 @@
 
 | 组件 | 核验结果 | FreeTV 用法 |
 |---|---|---|
-| [RetroArch](https://github.com/libretro/RetroArch) | 14,888★，2026-12-21 推送，GPL-3.0-or-later，[v1.22.2](https://github.com/libretro/RetroArch/releases/tag/v1.22.2) | 阶段 0/1 外置引擎，由 `game.launch` 拉起已安装实例；负责核心、音视频、输入与游戏内菜单 |
-| [libretro-2048](https://github.com/libretro/libretro-2048) | Unlicense，可直接运行内容、无需用户 ROM | 阶段 0 无 ROM 验收核心；构建依赖仍需记录 |
-| [Pegasus](https://github.com/mmatyas/pegasus-frontend) | 1,957★，2026-12-01 推送，GPL-3.0；Qt/QML + SDL/Qt Gamepad，README 列 Android/Linux/RPi 等 | 阶段 0/1 不引入；后续按需评估独立 Linux 前端，不形成第二套游戏库 |
-| [batocera-emulationstation](https://github.com/batocera-linux/batocera-emulationstation) | MIT，活跃维护 | 阶段 0/1 不引入；后续可单独评估 Linux 手柄优先前端；不等于整个 Batocera 都是 MIT |
-| [RetroPie EmulationStation](https://github.com/RetroPie/EmulationStation) | 活跃分支，组件 License 需逐项确认 | 只作前端与输入配置参考，不作为默认依赖 |
+| [RetroArch](https://github.com/libretro/RetroArch) | 14,888★，2026-12-21 推送，GPL-3.0-or-later，[v1.22.2](https://github.com/libretro/RetroArch/releases/tag/v1.22.2) | 用户自行安装/打开的普通应用，FreeTV 不集成、不提供 `game.*` 工具、不做适配层；官方 master 有内嵌 MCP 文档，正式版是否包含待验证（见 [`gaming.md`](../design/gaming.md)） |
+| [libretro-2048](https://github.com/libretro/libretro-2048) | Unlicense，可直接运行内容、无需用户 ROM | 仅上游许可/内容参考，不纳入 FreeTV 阶段 0 验收 |
+| [Pegasus](https://github.com/mmatyas/pegasus-frontend) | 1,957★，2026-12-01 推送，GPL-3.0；Qt/QML + SDL/Qt Gamepad，README 列 Android/Linux/RPi 等 | 不纳入当前规划；用户可自行安装，FreeTV 不做集成 |
+| [batocera-emulationstation](https://github.com/batocera-linux/batocera-emulationstation) | MIT，活跃维护 | 仅背景调研，不纳入当前规划；不等于整个 Batocera 都是 MIT |
+| [RetroPie EmulationStation](https://github.com/RetroPie/EmulationStation) | 活跃分支，组件 License 需逐项确认 | 仅背景参考，不作为依赖、不纳入当前规划 |
 
 ## 非游戏系统的补充参照
 
@@ -89,15 +89,15 @@
 | [Home Assistant](https://github.com/home-assistant/core) | Apache-2.0，成熟常驻自动化/语音入口生态 | 借鉴意图、实体与本地优先，不引入完整智能家居栈 |
 | [OpenVoiceOS/ovos-core](https://github.com/OpenVoiceOS/ovos-core) | Apache-2.0，语音技能运行时 | 借鉴技能生命周期与离线语音边界，游戏控制仍走 FreeTV Tool/Permission |
 
-## FreeTV 应形成的系统级取舍
+## 背景参考：可吸取的系统级教训（不构成当前 FreeTV 游戏规划）
 
-| 维度 | 采用 | 不采用 |
+| 维度 | 背景观察 | 当前 FreeTV 立场（2026-12-21 最终） |
 |---|---|---|
-| 产品底座 | Android 主线 + Linux 后端，游戏库/会话/工具为统一产品能力 | fork 某个复古游戏发行版替代 FreeTV |
-| 引擎 | 阶段 0/1 外置 RetroArch/libretro，后续阶段 B 按需独立 GPL Game Host；按设备选择核心 | 每个模拟器独立接入桌面、各自管理存档 |
-| 前端 | FreeTV 统一游戏库；阶段 0/1 Linux 不引入 ES/Pegasus，后续按需外接 | 多个前端同时常驻、重复扫描 ROM |
-| 镜像 | 只读系统、可写 userdata、可回滚升级、设备专属构建 | 通用镜像强刷所有手机；运行时无校验下载核心 |
-| 常驻服务 | bot 低资源驻留，游戏运行时让出麦克风/LLM/后台下载 | 云 LLM、KWS、多个模拟器与媒体服务长期并行抢内存 |
-| 合规 | 逐组件 SBOM、GPL 源码交付、非商业组件隔离、ROM/BIOS 用户自备 | 用“进程分开”宣称没有 GPL 义务，或随镜像内置商业 ROM/BIOS |
+| 产品底座 | Android 主线 + Linux 后端长期预研 | 阶段 0 只用 Android TV AVD；游戏不起底座/范围作用，不 fork 复古发行版 |
+| 引擎 | 复古发行版各自集成 RetroArch/libretro/core | FreeTV 不集成任何模拟器；用户需要时直接安装 RetroArch |
+| 前端 | EmulationStation 等独立前端组织游戏库 | FreeTV 不做游戏前端/统一游戏库/插件；用户直接用 RetroArch 或自选前端 |
+| 镜像 | 只读系统、可写 userdata、设备专属构建 | 仅长期刷机/镜像调研参考，不进入阶段 0，不据此排期 |
+| 常驻服务 | 游戏运行时让出麦克风/LLM/后台下载等资源 | 阶段 0 无设备侧常驻服务；长期低内存约束可供未来真机/常驻设计参考 |
+| 合规 | 逐组件 SBOM、GPL 源码交付、非商业组件隔离、ROM/BIOS 用户自备 | 保留原则：GPL/AGPL 外置隔离，不随核心分发商业 ROM/BIOS |
 
-游戏系统的产品与实现定稿见 [gaming.md](../design/gaming.md)；首批核心 NES/SNES/GBA/世嘉 MD/PS1，PSP/N64 等真机验证后再定。
+游戏当前定位与边界见 [gaming.md](../design/gaming.md)；本文只作背景参考，旧的首批核心/真机/Game Host 等规划均 deferred，不据此排期。
