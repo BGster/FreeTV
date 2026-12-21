@@ -2,6 +2,15 @@
 
 按时间倒序记录全局决策与流程变更。
 
+## 2026-12-21 · stage0-mvp 最小实现取舍
+
+- **决定**：阶段 0 宿主机实现采用 Python 3.11 标准库、确定性脚本 Planner、文件态 fake transport、逐行 JSON-RPC stdio MCP 和固定 ADB/Intent 模板。**理由**：完全离线、无安装依赖、足以验证五工具与风险闭环。**否决方案**：引入 Agent/Policy/MCP 框架、网络服务或常驻进程。
+- **决定**：实现复核以 `docs/design/tools.md` §5 为接口源真相，统一 host fake 与 Android Demo 的返回 Schema；低音量 R1、高音量 R2，`screen.observe` R0。**理由**：初版测试发现不了自定义字段与权威契约的偏差，必须同时校验结构与策略。**否决方案**：为了保留初版代码而修改已批准设计。
+- **决定**：Android 端阶段 0 采用文本通知和 `host-log` TTS 回退，未实测前不宣称发声。**理由**：符合设计允许的降级路径并避免异步状态误报。**否决方案**：以 `spoke=true` 假报未经 AVD 验证的 TTS。
+- **验证边界**：22 项 host fake 自动化测试通过；本机没有 adb/Android SDK/emulator/QEMU，未下载大型镜像，APK/AVD/真机仍未验收。详见 [`tickets/stage0-mvp.md`](tickets/stage0-mvp.md) 与 [`../docs/runbooks/stage0-demo.md`](../docs/runbooks/stage0-demo.md)。
+
+---
+
 ## 2026-12-21 · 全系统最小化复盘与最终定稿（取代同日前序评审稿）
 
 **背景**：用户明确总原则为「最小开发、降低复杂度、聚焦重点、不自研已有能力」，要求通盘审查设计而不是只砍游戏。本小节是 2026-12-21 设计评审的最终版；同日前序评审稿中关于 `freetv-agentd`、管理员手机确认、游戏方案等表述均被本小节取代。
