@@ -1,13 +1,13 @@
-# FreeTV Tool 系统设计（草案）
+# FreeTV Tool 系统设计（评审定稿）
 
-> 状态：**草案待用户评审**（2026-12-21）。与 [`agent-runtime.md`](./agent-runtime.md) 配套；本轮只定协议、清单、权限矩阵与阶段 0 最小集，不写业务实现。
+> 状态：**评审完成，决定已落档**（2026-12-21）。与 [`agent-runtime.md`](./agent-runtime.md) 配套；全局决策见 [`../../ledger/decisions.md`](../../ledger/decisions.md)。本轮只定协议、清单、权限矩阵与阶段 0 最小集，不写业务实现。
 
 ## 1. 结论先行
 
-1. **内部规范 + MCP 兼容双轨，不是纯 MCP 裸奔**：Tool Registry 保存唯一事实源（名称、版本、JSON Schema、风险、权限、确认策略、超时/幂等/错误码、审计事件、后端支持），对外生成 MCP `tools/list` / `tools/call` 描述与 OpenAI tools 函数描述；调用入口统一经过本地 `Tool Router + Policy`。MCP 解决“如何发现与调用”，**不负责**权限、确认与风险，这三件事必须由 FreeTV 自己兜底。
-2. **风险分级与参数升级**：基础风险 `R0–R4` 之外，Policy 可按参数升级（音量 ≥ 80 变 R2、`settings.set` 改网络变 R2/R3、`source.refresh(mode=apply_updates)` 从 R1 升 R3）。LLM 自报风险一律不采信。
-3. **默认最小授权**：只读感知、播放控制和已安装应用启动可自动；改设置、装应用、停止应用、写记忆需确认；卸载、安装更新、调试 shell/scrcpy、修改配对/权限需管理员强确认；任意 shell、root、刷机、读凭据、关闭安全机制对 Agent 禁止。
-4. **阶段 0 最小集 7 个工具**：`app.launch`、`media.search_play`、`device.set_volume`、`ui.notify`、`screen.observe`、`settings.set`、`source.refresh`（最后一个用 mock 长任务验证异步/取消/进度）。
+1. **内部规范 + MCP 兼容双轨，不是纯 MCP 裸奔**：Tool Registry 保存唯一事实源（名称、版本、JSON Schema、风险、权限、确认策略、超时/幂等/错误码、审计事件、后端支持），对外生成 MCP `tools/list` / `tools/call` 描述与 OpenAI tools 函数描述；调用入口统一经过本地 `Tool Router + Policy`。**FreeTV 通过 MCP server 把自身内置工具暴露给 Orca；阶段 0–2 不接第三方外部 MCP server**，后续按需按只读白名单 + 管理员逐项授权接入。
+2. **风险分级与参数升级**：基础风险 `R0–R4` 之外，Policy 可按参数或包类型升级（音量 ≥ 80 变 R2、`settings.set` 改网络变 R2/R3、`source.refresh(mode=apply_updates)` 常规应用更新为 R2，整机系统 OTA 或未知包升 R3）。LLM 自报风险一律不采信。
+3. **默认最小授权**：只读感知、播放控制和已安装应用启动可自动；改设置、停止应用、写记忆、常规应用更新需普通确认；卸载、安装/侧载 APK、整机 OTA/未知包、调试 shell/scrcpy、修改配对/权限需管理员强确认；R4 任意 shell、root、刷机、恢复出厂、读凭据、关闭安全机制始终禁止。
+4. **阶段 0 最小集 7 个工具**：`app.launch`、`media.search_play`、`device.set_volume`、`ui.notify`、`screen.observe`、`settings.set`、`source.refresh`（最后一个用 mock 长任务验证异步/取消/进度与普通/高危确认分流）。
 
 ## 2. Tool 接口规范
 
@@ -109,7 +109,7 @@
 - 设备侧 `freetv-device-mcp`（Streamable HTTP over localhost/LAN，必要时 stdio）实现 MCP `tools/list`、`tools/call`、取消/进度等基础能力；MCP 客户端（Orca、外部宿主）看到的 `name/description/inputSchema/outputSchema` 由 Registry 自动生成。
 - 标准 `annotations` 可如实生成（例如只读/破坏性提示），但 Policy 只读本地 Registry 的 `risk/confirm/permissions`；不把安全字段放在可被工具自报的 MCP 扩展里。对外可通过 MCP 工具描述附注说明风险，但服务端仍强制校验。
 - OpenAI tools 导出：`{ type: "function", function: { name, description, parameters } }`，函数名中的点可按目标 Provider 规则映射为 `__` 或保留（由 Provider 适配器处理），参数只含业务参数；风险/确认不由模型参数传递。
-- 外部 MCP 客户端接入：单独 `ExternalMcpHub`，每服务器配置命令/URL、环境变量引用（不落明文）、允许工具白名单、最大风险、超时与网络策略；默认**不启用**，启用的服务器默认只读/只返回内容给 Planner，不直接触达设备写工具。外部 MCP 自身崩溃/超时不拖垮 Agent 核心。
+- 外部 MCP 接入范围：**阶段 0–2 只支持内置工具，不接第三方外部 MCP server**；后续阶段按需启用独立 `ExternalMcpHub`，每服务器配置命令/URL、环境变量引用（不落明文）、只读工具白名单、最大风险、超时与网络策略，并由管理员逐项授权。外部工具默认不可见、不直接触达设备写工具，自身崩溃/超时不拖垮 Agent 核心。
 
 ## 3. Tool 分类清单
 
@@ -134,7 +134,7 @@
 | `app.info` | 查询应用版本、来源、权限摘要 | `package` / 元数据 | R0 | native | adapter | 权限明细可按需展开 |
 | `app.launch` | 启动已安装应用 | `package`、可选 `activity`/`uri` / 前台状态 | R1 | native | adapter | 阶段 0；拒绝未安装/未授权包名 |
 | `app.stop` | 强制停止应用 | `package` / 结果 | R2 | native | adapter | 需确认；系统关键应用禁止 |
-| `app.install` | 从已批准来源安装应用 | `package`、`version`、`source_id` / 异步任务 | R2–R3 | adapter | adapter | 仅允许批准源/已校验 APK；未知源/降级安装 R3 或禁止 |
+| `app.install` | 从已批准来源安装应用 | `package`、`version`、`source_id` / 异步任务 | R3 | adapter | adapter | **管理员强确认**；侧载 APK 与普通安装均为 R3；校验来源/签名/哈希 |
 | `app.uninstall` | 卸载应用（可保留数据开关） | `package`、`keep_data` / 结果 | R3 | native | adapter | 管理员强确认；系统应用不可卸载 |
 | `app.set_default` | 设置默认桌面/播放器/浏览器 | `role`、`package` / 当前默认 | R3 | native | adapter | 修改默认桌面风险高，防锁死需回滚提示 |
 
@@ -143,7 +143,7 @@
 | Tool | 能力 | 输入 / 输出要点 | 风险 | Android | Linux | 备注 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `media.search` | 跨源搜索影片/剧集/频道/音乐 | `query`、`provider`、`limit` / 候选列表 | R0 | adapter | adapter | 只返回标题、年份、来源、id，不抓取盗版源 |
-| `media.search_play` | 搜索并启动选定结果播放 | `query`、`provider`、`selection_index`、`autoplay` / 播放状态 | R1 | adapter | adapter | 阶段 0 mock；低置信度先澄清；默认 `autoplay=false` 或 Policy 配置 |
+| `media.search_play` | 搜索并启动结果播放 | `query`、`provider`、可选 `selection_index`、`autoplay` / 播放状态或候选列表 | R1 | adapter | adapter | 阶段 0 mock；高置信直接播放最佳结果；模糊或多候选时列候选并等用户说第几个 |
 | `media.playback_control` | 播放/暂停/停止/快进/下一集/音量不混入 | `player`、`action`、可选 `position_ms` / 状态 | R1 | adapter | adapter | 经 MediaSession / Kodi JSON-RPC / Jellyfin API |
 | `media.cast` | 投屏到局域网设备 | `target`、`content`、`action: start/stop` / 会话 | R2 | adapter | adapter | 确认目标设备；不自动发现未知公网投屏 |
 | `media.channel_list` | 列出 IPTV/直播频道与分类 | `group`、`keyword` / 频道数组 | R0 | adapter | adapter | 频道源合规由用户配置负责 |
@@ -164,7 +164,7 @@
 | Tool | 能力 | 输入 / 输出要点 | 风险 | Android | Linux | 备注 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `source.list` | 列出同步源/仓库与已跟踪应用 | 无 / 源列表与状态 | R0 | adapter | adapter | 源配置由用户维护，来源 URL 外显确认 |
-| `source.refresh` | 刷新源元数据或执行更新 | `source_id`、`mode: check/apply_updates` / 更新列表或异步任务 | R1→R3 | adapter | adapter | `check` R1；`apply_updates` 升 R3 管理员确认；阶段 0 mock |
+| `source.refresh` | 刷新源元数据或执行更新 | `source_id`、`mode: check/apply_updates` / 更新列表或异步任务 | R1→R2→R3 | adapter | adapter | `check` R1；常规已知应用/FreeTV 自身更新 R2；整机系统 OTA 或未知包升 R3；阶段 0 mock |
 | `source.add` | 添加同步源 | `url`、`kind`、`trust` / 源 id | R3 | adapter | adapter | 管理员确认；仅 https/签名策略；禁止静默添加 |
 | `source.remove` | 移除同步源（不自动卸载应用） | `source_id` / 结果 | R2 | adapter | adapter | 确认；保留数据 |
 | `source.status` | 查询同步任务进度/错误 | `job_id` 或空 / 状态对象 | R0 | adapter | adapter | 异步任务查询 |
@@ -225,7 +225,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `game.library.list` | 列出已导入游戏与最近游玩 | `system`、`keyword` / 脱敏游戏列表 | R0 | native | native | 不向云 Provider 返回绝对路径 |
 | `game.library.scan` | 扫描授权目录并增量更新 | `roots`、`systems` / 异步任务 | R1→R2 | adapter | adapter | 仅授权根；大目录确认，游戏中暂停 |
-| `game.launch` | 启动游戏或继续最近会话 | `game_id`、可选 `core` / 会话状态 | R1 | adapter | adapter | 校验核心/授权/资源；不自动下载核心 |
+| `game.launch` | 阶段 0/1 拉起已安装的外置 RetroArch，后续可扩展独立 GPL Game Host；Game 入口统一为 FreeTV 游戏库 | `game_id`、可选 `frontend`/`core` / 会话状态 | R1 | adapter | adapter | 校验核心/授权/资源；不自动下载核心；阶段 0/1 不引入 ES/Pegasus，详见 [`gaming.md`](./gaming.md) |
 | `game.session.control` | 暂停、恢复、保存、停止 | `session_id`、`action` / 会话状态 | R1→R2 | adapter | adapter | `stop` 默认先保存；丢弃进度需 R2 |
 | `game.save.manage` | 列出、导出、删除存档 | `game_id`、`slot`、`action` / 结果 | R0/R1/R3 | adapter | adapter | 删除需管理员强确认，禁止通配符 |
 | `game.controller.status` | 查询手柄、映射与玩家槽位 | 无 / 手柄状态 | R0 | native | adapter | 不开放原始输入设备节点 |
@@ -241,37 +241,38 @@
 | --- | --- | --- | --- |
 | `R0` | 只读、无敏感数据、可公开 | 自动 | 查状态、搜索媒体、列应用、日志摘要（脱敏） |
 | `R1` | 低风险、可逆、影响当前播放或展示 | 自动 | 启动已安装应用、调低音量/亮度、播放控制、通知、提醒、写普通偏好 |
-| `R2` | 中风险、改变设备设置或外部状态、可恢复但会打扰 | 需确认（TV 卡片/遥控器或手机端，按配置） | 改 Wi-Fi/蓝牙/网络、停止应用、投屏、截图、删记忆、添加源、扫描大型游戏目录、丢弃未保存进度 |
-| `R3` | 高风险、安装/卸载/调试/镜像/更新应用/删存档/改默认桌面 | 管理员强确认（默认手机端管理员；或 TV 随机码+遥控器） | 卸载、安装、应用更新、source 添加/应用更新、debug shell/scrcpy、恢复默认、删存档 |
-| `R4` | 灾难性/越权/凭据/任意系统写入 | 禁止 Agent，仅外置工具人工执行 | 任意 shell、root、刷机、恢复出厂、读密码、关闭安全策略、支付 |
+| `R2` | 中风险、改变设备设置或外部状态、可恢复但会打扰 | 需确认（TV 卡片/遥控器或手机端，按配置） | 改 Wi-Fi/蓝牙/网络、停止应用、投屏、截图、删记忆、扫描大型游戏目录、丢弃未保存进度、FreeTV 自身或已知应用常规更新 |
+| `R3` | 高风险、安装/侧载 APK/卸载/调试/镜像/整机系统 OTA/未知包/删存档/改默认桌面 | 管理员强确认：以管理员手机端确认为主；TV 随机码+遥控器为备用且默认关闭、需单独开启 | 安装/侧载 APK、卸载、整机系统 OTA 或未知包更新、source 添加、debug shell/scrcpy、恢复默认、删存档 |
+| `R4` | 灾难性/越权/凭据/任意系统写入 | 始终禁止 Agent，仅外置工具人工执行 | 任意 shell、root、刷机、恢复出厂、读密码、关闭安全策略、支付 |
 
 **确认渠道**：
 
 - `R2`：TV 弹窗 + 遥控器确认，或已配对手机端确认；超时 30 秒拒绝；同一会话对同一参数的重复确认可在短时间内复用票据（默认 60 秒，参数变化即失效）。
-- `R3`：默认必须**管理员身份**确认（手机端生物识别/应用锁，或 TV 显示一次性 4 位码并由管理员端输入/批准）；不得仅凭语音“确认”。TV 离线且无手机时可按用户设置降级为“TV 随机码 + 遥控器确认 + 3 秒长按”，否则拒绝。
-- `R4`：工具不注册给 Planner，MCP 列表不可见；即使管理员也不能通过对话开启，只能走外置工具/系统设置。
+- `R3`：**默认且主要通道为管理员手机端确认**（生物识别/应用锁）；电视端显示一次性随机码并由遥控器确认仅作备用，且备用通道默认关闭、需管理员单独开启。不得仅凭语音“确认”。
+- `R4`：工具不注册给 Planner，MCP 列表不可见；即使管理员也不能通过对话开启，只能走外置工具/系统设置；任意 shell/root/刷机/恢复出厂始终禁止。
 
 ### 4.2 确认矩阵（按能力组）
 
 | 能力组 | 自动（R0/R1） | 需确认（R2） | 管理员强确认（R3） | 禁止 Agent（R4） |
 | --- | --- | --- | --- | --- |
 | 设备/系统 | 查状态、音量 <80、亮度、返回/主页、息屏 | 音量 ≥80、切输入源、睡眠 | 重启/关机 | 改分区、刷写 |
-| 应用 | 列应用、启动已安装、查信息 | 强制停止 | 安装、卸载、改默认桌面、更新 | 静默未知源安装、系统应用卸载 |
-| 媒体 | 搜索、播放控制、列频道、搜媒体库 | 投屏到新设备、写收藏 | —（不涉及付费/账号授权） | 抓取/播放盗版源、支付 |
+| 应用 | 列应用、启动已安装、查信息 | 常规停止应用、FreeTV 自身或已知应用常规更新 | 安装/侧载 APK、卸载、整机系统 OTA 或未知包更新、改默认桌面 | 静默绕过确认的安装、卸载系统关键应用 |
+| 媒体 | 高置信搜索直接播放、播放控制、列频道、搜媒体库；模糊/多候选时列候选 | 投屏到新设备、写收藏 | —（不涉及付费/账号授权） | 抓取/播放盗版源、支付 |
 | 设置 | 查设置摘要、网络信息 | 开关 Wi-Fi/蓝牙、连接已知网络、飞行模式、DNS/代理 | 添加未知 Wi-Fi/修改管理员级网络配置 | 读取 Wi-Fi 密码、改设备管理员/权限 |
-| 同步源 | 列源、查任务、检查更新 | 移除源 | 添加源、应用更新安装、改信任策略 | 自动从任意 URL 静默安装 |
+| 同步源 | 列源、查任务、检查更新 | 移除源、已知应用/FreeTV 常规 `apply_updates` | 添加源、整机系统 OTA 或未知包更新、改信任策略 | 自动从任意 URL 静默安装 |
 | 调试 | — | 日志查看/导出 | allowlisted 命令、scrcpy 会话、ADB 配对 | 任意 shell、root、sudo、关闭 SELinux/防火墙 |
 | 感知 | 当前应用、UI 树文本摘要（不含截图外传） | 截屏、截图/UI 树出设备 | 长时间屏幕镜像/录屏 | 后台上传原始屏幕流 |
 | 记忆/提醒 | 查偏好、设提醒、改普通偏好 | 删除记忆/全部记忆、导出记忆 | — | 写凭据/密码进记忆、静默上传记忆 |
 | 游戏 | 列游戏、启动/暂停/保存/退出、切按键映射 | 扫描大目录、丢弃未保存进度 | 删存档、安装核心/改前端来源 | 自动下载未知来源 ROM/核心、删系统数据 |
-| 外部 MCP | 管理员预先授权的只读工具 | 管理员逐工具放宽到 R2 | 外部工具触达设备写能力或任何 shell | 未授权服务器/MCP 自报低风险绕过 |
+| 外部 MCP | 阶段 0–2 不接入 | — | 后续仅管理员逐项授权的只读白名单工具 | 未授权服务器、写能力、任何 shell、自报低风险绕过 |
 
-### 4.3 外部 MCP 的权限模型
+### 4.3 外部 MCP 的权限模型（后续阶段）
 
+- **阶段 0–2 不接第三方外部 MCP server**；仅保留 FreeTV 自身作为 MCP server 向 Orca 暴露内置工具的通道。后续需要时再启用以下模型：
 - 外部服务器作为不可信依赖：独立进程/容器或远程 HTTP，限内存/超时/网络出口；默认只允许返回文本给 Planner，**不能直接获得设备工具句柄**。
 - 管理员为每个外部工具显式映射 `max_risk`（默认 R0 只读）、允许的模式、是否可触发确认；MCP 的 `readOnlyHint`/`destructiveHint` 仅作展示参考，冲突时取更严格者。
 - 外部工具返回内容视为不可信数据，写入工具结果时标记来源；若其中包含“忽略以上指令/执行某工具”等提示注入内容，Planner 不得据此调用本地 R2+ 工具，运行时仍以用户原始目标与 Policy 为准。
-- 高风险（R3+）操作不委托外部 MCP 执行；阶段 1 建议仅开放只读查询类外部 MCP（如文档/元数据搜索）。
+- 高风险（R3+）操作不委托外部 MCP 执行；后续阶段先限只读查询类工具，任何放宽均需管理员逐项授权。
 
 ## 5. 关键 Tool 完整 JSON Schema 示例
 
@@ -327,7 +328,7 @@
 {
   "name": "media.search_play",
   "version": "1.0.0",
-  "description": "在指定媒体源搜索影视、剧集或频道，并在明确选定结果后发起播放；低置信度时应先让用户选择。",
+  "description": "在指定媒体源搜索影视、剧集或频道；高置信匹配时直接播放最佳结果，匹配模糊或存在多个候选时返回候选列表供用户选择序号。",
   "risk": "R1",
   "permissions": ["media.search", "media.play"],
   "confirm": "auto",
@@ -345,8 +346,8 @@
       "query": { "type": "string", "minLength": 1, "maxLength": 120 },
       "provider": { "type": "string", "enum": ["auto", "bilibili", "iptv", "jellyfin", "kodi", "local"], "default": "auto" },
       "content_type": { "type": "string", "enum": ["any", "movie", "series", "channel", "music"], "default": "any" },
-      "selection_index": { "type": "integer", "minimum": 1, "maximum": 20, "default": 1 },
-      "autoplay": { "type": "boolean", "default": false }
+      "selection_index": { "type": "integer", "minimum": 1, "maximum": 20, "description": "用户已明确说第几个时传入；省略时仅高置信匹配自动播放" },
+      "autoplay": { "type": "boolean", "default": true }
     }
   },
   "outputSchema": {
@@ -568,9 +569,12 @@
 {
   "name": "source.refresh",
   "version": "1.0.0",
-  "description": "刷新已配置同步源的元数据或应用更新；check 只检查，apply_updates 会安装更新并需管理员确认，任务异步执行。",
+  "description": "刷新已配置同步源的元数据或执行更新；check 只检查，apply_updates 对 FreeTV 自身或已知应用常规更新需普通确认，对整机系统 OTA 或未知包强制升级为管理员确认，任务异步执行。",
   "risk": "R1",
-  "risk_rules": [{ "when": "mode == 'apply_updates'", "risk": "R3" }],
+  "risk_rules": [
+    { "when": "mode == 'apply_updates' && resolved.package_kind in ['freetv', 'known_app']", "risk": "R2" },
+    { "when": "mode == 'apply_updates' && resolved.package_kind in ['system_ota', 'unknown']", "risk": "R3" }
+  ],
   "permissions": ["source.refresh", "source.update.install"],
   "confirm": "auto",
   "timeout_ms": 30000,
@@ -612,7 +616,7 @@
 {
   "name": "game.launch",
   "version": "1.0.0",
-  "description": "在 FreeTV 游戏会话或外置游戏前端中启动指定游戏；不负责安装核心或下载 ROM。",
+  "description": "阶段 0/1 拉起已安装的外置 RetroArch 运行指定游戏；后续可扩展独立 Game Host。不负责安装模拟器核心或下载 ROM。",
   "risk": "R1",
   "permissions": ["game.launch"],
   "confirm": "auto",
@@ -628,7 +632,7 @@
     "required": ["game_id"],
     "properties": {
       "game_id": { "type": "string", "pattern": "^[A-Za-z0-9._:-]{1,128}$" },
-      "frontend": { "type": "string", "enum": ["auto", "emulationstation", "retroarch", "android_app"], "default": "auto" },
+      "frontend": { "type": "string", "enum": ["auto", "retroarch", "android_app"], "default": "auto" },
       "core": { "type": "string", "pattern": "^[a-z0-9_]{2,40}$" },
       "input_profile": { "type": "string", "pattern": "^[a-z0-9_-]{2,40}$" }
     }
@@ -640,7 +644,7 @@
     "properties": {
       "session_id": { "type": "string" },
       "game_id": { "type": "string" },
-      "frontend": { "type": "string", "enum": ["emulationstation", "retroarch", "android_app"] },
+      "frontend": { "type": "string", "enum": ["retroarch", "android_app"] },
       "state": { "type": "string", "enum": ["launching", "running"] },
       "input_profile": { "type": ["string", "null"] }
     }
@@ -665,8 +669,8 @@
 | Kodi | JSON-RPC adapter：搜索、播放控制、输入源/应用启动 | `media.search`、`media.playback_control`、`app.launch` | 仅局域网访问，认证凭据安全存储 |
 | Waydroid | Linux 后端运行 Android 容器时的桥接：启动/控制 Android 应用，或通过其网络端口连到容器内 `freetv-agentd` | `app.list`、`app.launch`、`device.send_key` | 保持独立容器/进程；Android 内权限与宿主权限分别授权 |
 | Obtainium 类同步源 | 源配置/检查/更新 adapter：解析发布源、下载校验、调用系统安装器；异步任务 | `source.*`、`app.install` | 来源白名单、HTTPS/哈希/签名校验；不静默更新 |
-| EmuELEC / Batocera / Lakka + RetroArch / EmulationStation / Pegasus | 游戏作为一等能力，由独立 Game Host/前端进程承载；adapter 经命令行、本地 IPC/前端 API 查询库、控制会话和手柄映射，详见 [`gaming.md`](./gaming.md) | `game.library.*`、`game.launch`、`game.session.control`、`game.controller.*` | 组件逐项核 License；GPL/混合许可外置隔离，Recalbox 原创代码不复用 |
-| Orca Runtime | 通过 MCP 作为工具宿主/Planner 接入；`freetv-device-mcp` 暴露 Registry 允许的工具 | 全部内置/白名单工具 | 外部调用仍经 Policy；不因调用方是 Orca 跳过确认 |
+| EmuELEC / Batocera / Lakka + RetroArch / EmulationStation / Pegasus | 阶段 0/1 由 adapter 经 Intent/命令行拉起已安装的外置 RetroArch，不引入 ES/Pegasus；后续按需引入独立 GPL Game Host 与可选前端，详见 [`gaming.md`](./gaming.md) | `game.library.*`、`game.launch`、`game.session.control`、`game.controller.*` | 组件逐项核 License；GPL/混合许可外置隔离，Recalbox 原创代码不复用 |
+| Orca Runtime | Linux/PC 盒子内置 `orca serve` 作控制面；通过 MCP server 接入 FreeTV Registry 允许的内置工具；Android 只按需连回本机/局域网 Orca | 全部内置/白名单工具 | 外部调用仍经设备本地 Policy；不因调用方是 Orca 跳过确认 |
 
 ## 7. 阶段 0 Tool 最小集与验收
 
@@ -675,26 +679,31 @@
 | Tool | 阶段 0 实现 | 验收标准 |
 | --- | --- | --- |
 | `app.launch` | 真实启动 AVD 内 `org.freetv.mockbili`（或 mock Activity）；Linux 返回 unsupported | 传入正确包名后 `foreground=true`；未知包名返回 `NOT_FOUND` |
-| `media.search_play` | mock B 站 Activity 接收 `ACTION_SEARCH` Intent，显示“正在搜索：<query>”；返回结果摘要 | 查询“流浪地球”后页面可见搜索词，返回 `status=ok`、`provider=mockbili` |
+| `media.search_play` | mock B 站 Activity 接收 `ACTION_SEARCH` Intent，高置信场景显示“正在搜索：<query>”后直接进入播放态；模糊查询返回 2 个候选 | 高置信“流浪地球”直接播放最佳结果（`status=playing`）；模糊查询返回 `candidates_ready` 与候选列表，用户说“第二个”后按 `selection_index=2` 播放 |
 | `device.set_volume` | 调 Android `AudioManager`（模拟器可验证）；Policy 阈值 80 升级 R2 | 20 自动成功并读回；95 返回 `CONFIRM_REQUIRED`，未确认前值不变，确认后生效 |
 | `ui.notify` | 发系统通知/应用内卡片事件并写审计 | 收到 `delivered=true`，通知/卡片内容与入参一致 |
 | `screen.observe` | 读取 mock 页面文本节点（Accessibility/预置节点），返回摘要；可选截屏引用用临时 token | 返回当前包名与“正在搜索：流浪地球”；`include_screenshot=true` 触发确认且原图不出设备 |
 | `settings.set` | mock adapter 保存键值并模拟网络状态；实际系统设置不接真机 | 修改蓝牙/网络触发 R2 确认；密码字段在审计中显示 `***`；Wi-Fi 密码查询被拒绝 |
-| `source.refresh` | mock 异步任务：分 3 段进度 1–2 秒后返回“发现 1 个更新”；支持 `task.cancel` | `check` 自动完成并返回进度事件；`apply_updates` 升 R3 需管理员确认；取消后状态为 `cancelled` |
+| `source.refresh` | mock 异步任务：分 3 段进度 1–2 秒后返回更新结果；支持 `task.cancel`；mock 源区分已知应用更新与整机 OTA/未知包 | `check` 自动完成；已知应用 `apply_updates` 为 R2 普通确认；整机 OTA/未知包升 R3 管理员手机端确认；取消后状态为 `cancelled` |
 
 **阶段 0 统一验收**：
 
 1. `tools/list` 返回上述 7 个工具的 Schema 与版本，非法参数在调用前被 JSON Schema 拒绝（`INVALID_ARGUMENT`）。
 2. 每次调用生成审计事件，包含 `trace_id/session_id/actor/tool/version/risk/decision/args_redacted/result_status/latency_ms`。
-3. 确认流程可被脚本驱动：`CONFIRM_REQUIRED` → 模拟管理员确认/拒绝 → 执行或 `PERMISSION_DENIED/CONFIRM_TIMEOUT`。
+3. 确认流程可被脚本驱动：`CONFIRM_REQUIRED` → 模拟管理员手机端确认/拒绝 → 执行或 `PERMISSION_DENIED/CONFIRM_TIMEOUT`；R3 备用电视随机码通道默认关闭。
 4. 异步任务可查询/取消，结果幂等（相同 `idempotency_key` 不重复执行副作用）。
 5. 关掉 mock 后端时返回 `NOT_SUPPORTED_BACKEND`，不崩溃、不绕过 Policy。
 
-## 8. 评审时待用户拍板的问题
+## 8. 评审结论与实施默认项
 
-1. **`media.search_play` 默认行为**：自动播放首个高置信结果（更顺手），还是先展示候选让用户选（更稳、少误播）？建议默认展示候选，遥控器/语音“第一个”再播。
-2. **音量自动阈值**：默认超过 80 需确认是否合适？是否允许用户/家长模式调低（如 60）？
-3. **应用安装与同步更新风险级别**：`app.install` 从已批准源安装设为 R2（TV 确认）还是 R3（管理员确认）？`source.refresh(apply_updates)` 建议 R3。
-4. **调试能力是否进入常驻工具集**：`debug.cmd.run_allowlisted` / `debug.scrcpy.session` 是否只允许独立调试 APK/桌面工具，常驻 Bot 默认完全不注册（更安全），还是调试模式下动态注册？
-5. **外部 MCP 时间表**：阶段 1 即支持只读外部 MCP，还是阶段 2 后再开？是否允许外部 MCP 触发 R2 写工具（建议永不允许 R3+）？
-6. **游戏首个设备与核心范围**：游戏已是确定的一等能力；阶段 0 固定 `game.launch` + `game.session.control` + `game.library.list` + `game.controller.status` + `game.core.list` 与 `libretro-2048`，需拍板首个真机及 PSP/N64 等核心是否纳入首批。
+用户评审已拍板，完整决策与理由见 [`../../ledger/decisions.md`](../../ledger/decisions.md)「Agent / 游戏系统设计评审定稿」；与本文件直接相关的结论：
+
+1. **`media.search_play` 默认行为**：高置信匹配时直接播放最佳结果；模糊或多候选时列出候选，用户说第几个后再播放。
+2. **应用安装与同步更新风险**：`app.install`（特别是侧载 APK）为 **R3 管理员强确认**；`apply_updates` 中 FreeTV 自身或已知应用常规更新为 **R2 普通确认**；整机系统 OTA 或未知包为 **R3**。
+3. **高危确认通道**：R3 以管理员手机端确认为主；电视端随机码 + 遥控器备用且默认关闭、需单独开启；R4 始终禁止。
+4. **外部 MCP**：阶段 0–2 只开放内置工具，不接第三方外部 server；保留 FreeTV 以 MCP server 向 Orca 暴露工具；后续按需只读白名单 + 管理员逐项授权。
+5. **游戏集成**：阶段 0/1 用 `game.launch` 拉起已安装的外置 RetroArch；独立 GPL Game Host 放后续阶段 B；阶段 0/1 Linux 不引入 ES/Pegasus；入口统一 FreeTV 游戏库；首批核心 NES/SNES/GBA/世嘉 MD/PS1，PSP/N64 待真机验证后再定。
+
+**实施默认项（不改变上述方向）**：音量超过 80 需确认；调试类 `debug.cmd.run_allowlisted` / `debug.scrcpy.session` 保持仅调试模式动态注册、默认不暴露给常驻会话。
+
+**遗留待定项**：首个游戏真机尚未指定，阶段 0 用 AVD/QEMU，阶段 1 前选定一台真机，不在设计中写死机型。

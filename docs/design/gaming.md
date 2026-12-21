@@ -1,17 +1,17 @@
-# FreeTV 游戏系统设计（草案）
+# FreeTV 游戏系统设计（评审定稿）
 
-> 状态：草案，待用户评审。本文把游戏定义为 FreeTV 的一等产品能力；运行组件可按设备资源启停，但产品入口、数据模型、会话协议和工具接口不属于可删去的附属 profile。
+> 状态：**评审完成，决定已落档**（2026-12-21）。全局决策见 [`../../ledger/decisions.md`](../../ledger/decisions.md)；首个游戏真机为唯一遗留待定项，阶段 0 用 AVD/QEMU，阶段 1 前选定一台真机。
 > 参考系统证据见 [reference-systems.md](../research/reference-systems.md)，Agent 与工具边界见 [agent-runtime.md](agent-runtime.md)、[tools.md](tools.md)。
 
 ## 1. 结论与目标
 
 ### 1.1 结论先行
 
-1. **统一入口，隔离执行。** 用户在 FreeTV 桌面看到统一游戏库；游戏由独立 Game Host 进程运行，崩溃不拖垮桌面、媒体服务或常驻 bot。
+1. **统一入口，隔离执行。** 用户在 FreeTV 桌面看到统一游戏库；阶段 0/1 由 `game.launch` 拉起已安装的外置 RetroArch（独立进程），独立 GPL Game Host 放后续阶段 B；引擎崩溃不拖垮桌面、媒体服务或常驻 bot。
 2. **Android 是主线，Linux 是后端，不是两套产品。** 两端共享游戏 ID、系统/核心声明、会话状态、存档语义与 Tool 协议；平台实现可以不同。
-3. **RetroArch/libretro 是默认引擎生态，FreeTV 游戏库是默认前端。** EmulationStation/Pegasus 可作为 Linux 外置前端，但不能各自形成第二套游戏库和权限体系。
-4. **游戏运行期间资源优先给游戏。** 本地规则 Agent、会话与审计保留；云 LLM、主动 KWS、媒体扫描、下载和非必要后台任务默认暂停或降级，退出游戏后恢复。
-5. **先跑通无 ROM 的最小闭环，再逐设备扩展。** 阶段 0 使用 Unlicense 的 `libretro-2048` 或 Mock Game Host 验证启动、手柄、暂停、存档、退出与 bot 工具，不以“能刷某台手机”作为第一验收。
+3. **RetroArch/libretro 是默认引擎生态，FreeTV 游戏库是默认且统一入口。** EmulationStation/Pegasus 在阶段 0/1 不引入；后续按需作为 Linux 外置前端评估，但不能各自形成第二套游戏库和权限体系。
+4. **游戏运行期间资源优先给游戏。** 本地规则 Agent、会话与审计保留；云 LLM（默认本就关闭）、手动开启的 KWS、媒体扫描、下载和非必要后台任务默认暂停或降级，退出游戏后恢复。
+5. **先跑通无 ROM 的最小闭环，再逐设备扩展。** 阶段 0 使用 Unlicense 的 `libretro-2048` 经外置 RetroArch 或 Mock Game Host 验证启动、手柄、暂停、存档、退出与 bot 工具，不以“能刷某台手机”作为第一验收；首批产品核心为 NES/SNES/GBA/世嘉 MD/PS1。
 
 ### 1.2 目标场景
 
@@ -20,11 +20,11 @@
 | 旧手机改掌机 | 本机触屏/手柄启动游戏，快捷保存、暂停、返回桌面 | 电池/温度、横竖屏、触控覆盖层、蓝牙手柄、低内存 |
 | 旧手机改电视游戏主机 | 手机接显示器/电视，遥控器浏览，手柄游玩，语音可启动和退出 | 显示焦点、HDMI 音频、手柄优先 UI、手机散热与供电 |
 | FreeTV 电视盒子 | 桌面同时提供 IPTV、媒体库与游戏，一键切换 | 媒体/游戏资源仲裁、统一通知、儿童权限、更新不丢数据 |
-| Linux 后端游戏节点 | 启动 FreeTV 桌面游戏模式，或外接 ES/Pegasus；bot 通过本地协议管理 | systemd、DRM/Wayland、udev/evdev、只读系统与 `/userdata` |
+| Linux 后端游戏节点 | 阶段 0/1 由 FreeTV 桌面游戏库统一入口；后续按需外接 ES/Pegasus；bot 通过本地协议管理 | systemd、DRM/Wayland、udev/evdev、只读系统与 `/userdata` |
 
 ### 1.3 非目标
 
-- 不承诺所有旧手机都能运行 N64、PSP、GameCube、PS2；内存不是唯一瓶颈，SoC、GPU 驱动、散热和核心成熟度都要验收。
+- 不承诺所有旧手机都能运行 N64、PSP、GameCube、PS2；这些不列入首批核心，待真机验证后再定。内存不是唯一瓶颈，SoC、GPU 驱动、散热和核心成熟度都要验收。
 - 不提供盗版 ROM/BIOS 下载、内置商业游戏、绕过 DRM 或修改正版平台保护。
 - 不在阶段 0 自研模拟器、自研通用手柄驱动、自研 Linux 显示服务器，或维护 EmuELEC/Batocera 的完整 fork。
 - 不让 Agent 自主删除 ROM/存档、购买内容、安装未知核心或持续代替用户打游戏。
@@ -37,7 +37,7 @@ flowchart TB
         Desktop[FreeTV 桌面：游戏库 / 游戏模式]
         Remote[遥控器 / 手机 App / Web]
         Bot[常驻 bot：语音与游戏 Tools]
-        ES[可选外置 ES / Pegasus]
+        ES[后续可选外置 ES / Pegasus]
     end
 
     subgraph Control[FreeTV 控制面]
@@ -49,7 +49,7 @@ flowchart TB
     end
 
     subgraph Execution[独立执行面：每会话一个实例]
-        Host[Game Host\nRetroArch 或 Mock Host]
+        Host[阶段 0/1：外置 RetroArch；后续：独立 GPL Game Host]
         Core[libretro core / 独立模拟器]
         Input[Input Router\n手柄、热键、玩家槽位]
     end
@@ -126,25 +126,25 @@ stateDiagram-v2
 ### 4.2 两种显示形态
 
 1. **Android 主线：桌面内游戏模式。** 游戏库是 FreeTV 桌面一级导航；启动后切到独立游戏 Activity/外部 RetroArch。电视上用 D-pad/手柄导航，掌机上用触摸/手柄。无需重启或更换 Launcher。
-2. **Linux 后端：受管前端会话。** 默认仍由 FreeTV 游戏库启动；需要纯手柄界面时，可启动独立 ES/Pegasus 进程作为另一个前端，但它必须调用同一 Session Controller，不能自行写第二份权限与存档索引。
+2. **Linux 后端：受管前端会话。** 默认始终由 FreeTV 游戏库启动；阶段 0/1 不引入 EmulationStation/Pegasus。后续阶段确需纯手柄界面时，可按需启动独立 ES/Pegasus 进程，但必须调用同一 Session Controller，不能自行写第二份权限与存档索引。
 
 ### 4.3 bot 能做什么
 
 - “打开 2048”“继续上次游戏”“暂停”“保存并退出”“玩家二手柄断开了吗”走本地规则即可，离线可用。
-- 需要搜索或解释时，LLM 只能提出结构化工具调用；游戏运行中默认不加载云模型，本地小模型是否运行由 Resource Arbiter 决定。
-- 语音唤醒在游戏中默认关闭，保留物理热键/遥控器和显式按钮；支持唤醒的设备也必须在游戏热键与语音之间做互斥，避免抢输入。
+- 需要搜索或解释时，LLM 只能提出结构化工具调用；游戏运行中优先只走本地规则，调用本机/局域网 Orca 需用户显式触发，云模型默认关闭且不主动加载；当前实现不在旧手机运行本地小模型。
+- 常驻语音监听/KWS 默认关闭，游戏中尤其不主动开启，保留物理热键/遥控器和显式按键说话；即使手动开启，也必须在游戏热键与语音之间做互斥，避免抢输入。
 - Agent 不得向核心注入无限连续按键。辅助操作若后续开放，必须限时、可见、可撤销，并单独评审，不在阶段 0。
 
 ## 5. Android 实现路线
 
-### 5.1 阶段 A：不重打包模拟器，先接外置 RetroArch
+### 5.1 阶段 A（阶段 0/1）：不重打包模拟器，先接外置 RetroArch
 
 - FreeTV 游戏库维护内容和会话，RetroArch APK 作为独立引擎与游戏内菜单。
 - 启动使用显式 Android Intent；内容通过 SAF `content://` 授权。RetroArch 的具体 Intent extra、文件 URI 支持和版本差异由 Adapter 探测与自动化测试确认，**不把网络教程中的命令行当稳定 API**。
 - 对无法可靠回传状态的外部版本，Session Controller 以 Activity 生命周期、用户显式返回和心跳适配为降级，不伪造“保存成功”。
 - 无 root 旧手机优先使用系统公开 API；root/ADB 只用于开发诊断，不是运行游戏的前提。
 
-### 5.2 阶段 B：独立 GPL Game Host
+### 5.2 阶段 B（后续）：独立 GPL Game Host
 
 - 当外部 Intent 无法满足保存回调、统一手柄和可观测性时，再构建独立 `freetv-game-host`，内部使用 RetroArch/libretro。
 - FreeTV 桌面与 Host 通过 Binder/本地 IPC 通信；Host 自己承担 GPL 源码、License、修改说明与对应源码交付义务。
@@ -173,10 +173,11 @@ stateDiagram-v2
 |---|---|---|
 | 游戏库前端 | FreeTV 原生游戏模式 | 与媒体、桌面、权限、Agent 一致；避免重复扫描与双数据源 |
 | 游戏内菜单 | RetroArch | 成熟核心、输入与存档生态；外置 GPL 进程 |
-| Linux 全屏替代前端 | batocera-emulationstation 或 Pegasus | 前者 MIT 可单独评估，后者 GPL-3.0 外置；均接统一会话协议 |
+| Linux 全屏替代前端 | 阶段 0/1 不引入；后续按需评估 batocera-emulationstation 或 Pegasus | 阶段 0/1 统一 FreeTV 游戏库界面；前者 MIT 可单独评估，后者 GPL-3.0 外置；后续均接统一会话协议 |
 | 核心接口 | libretro | 一套输入/音视频/存档接口覆盖大量核心；逐核心 License 与性能核验 |
+| 首批产品核心 | NES、SNES、GBA、世嘉 MD、PS1 | 优先轻量、成熟、适合旧手机；PSP/N64 等真机验证后再定，不列入首批 |
 | 独立模拟器 | 后续通过 GameHostAdapter 接入 | 仅当 libretro 版本明显不满足兼容/性能；不为每个模拟器改桌面 |
-| 阶段 0 内容 | `libretro-2048` + Mock Host | 无需 ROM，Unlicense；同时验证内容启动与异常路径 |
+| 阶段 0 内容 | `libretro-2048` + 外置 RetroArch（或 Mock Host） | 无需用户 ROM，Unlicense；同时验证内容启动与异常路径 |
 
 ### 7.1 核心清单不是随便一个 so 文件
 
@@ -235,8 +236,8 @@ flowchart LR
 
 | 档位 | 典型设备 | 默认能力 | 后台策略 | 不默认承诺 |
 |---|---|---|---|---|
-| Lite：2–3GB | 老旧手机、低端盒子 | 8/16 位、轻量掌机与部分 PS1；1x 渲染、无重着色器 | 停云 LLM/KWS/扫描/下载，单 Host | N64/PSP 全兼容、复杂 3D |
-| Standard：4–6GB | 中档旧手机/盒子 | 轻量 3D、PS1 与部分 N64/DC/PSP，逐游戏配置 | 保留规则 Agent 与审计，限制媒体服务 | GameCube/PS2 通用支持 |
+| Lite：2–3GB | 老旧手机、低端盒子 | 8/16 位、GBA、世嘉 MD 与部分 PS1（逐游戏核验）；1x 渲染、无重着色器 | 停云 LLM/常驻 KWS/扫描/下载，单 Host；当前实现不运行本地小模型 | N64/PSP 等不列入首批 |
+| Standard：4–6GB | 中档旧手机/盒子 | 首批 NES/SNES/GBA/世嘉 MD/PS1 按核心与游戏配置；重型核心暂不定 | 保留规则 Agent 与审计，限制媒体服务 | PSP/N64/GameCube/PS2 通用支持 |
 | Performance：8GB 及以上且 SoC 合格 | 高端旧旗舰、开发板/PC | 更高分辨率与较重核心，按温度调频 | 可保留少量后台服务，仍优先游戏 | 只凭内存就运行所有重型核心 |
 
 ### 10.1 降级顺序
@@ -254,7 +255,7 @@ flowchart LR
 |---|---|---|---|---|
 | `game.library.list` | 列出已导入游戏、最近游玩、兼容状态 | R0 / 自动 | 是 | 只读目录，不返回绝对路径给云 Provider |
 | `game.library.scan` | 扫描用户授权目录并增量更新 | R1 / 首次授权；大目录 R2 | 是 | 仅授权根；后台执行，游戏中暂停 |
-| `game.launch` | 启动游戏或继续最近会话 | R1 / 自动 | 是 | 校验核心/授权/资源；儿童模式可再要求确认 |
+| `game.launch` | 阶段 0/1 拉起已安装外置 RetroArch，或继续最近会话 | R1 / 自动 | 是 | 校验核心/授权/资源；儿童模式可再要求确认；不自动下载核心 |
 | `game.session.control` | pause/resume/save/stop | R1 / 自动；`discard_and_stop` 为 R2 | 是 | 只控制当前会话，stop 默认先保存 |
 | `game.save.manage` | 列出/导出/删除存档 | 读 R0，导出 R1，删除 R3 | 是 | 删除需管理员强确认、明确游戏与槽位，禁止通配符 |
 | `game.controller.status` | 手柄、电量、映射与玩家槽位状态 | R0 / 自动 | 是 | 不开放原始 `/dev/input` |
@@ -275,7 +276,7 @@ flowchart LR
 1. **设备层**：bootloader、kernel、DTB、固件、GPU/VPU、供电与显示；参考 Batocera/LibreELEC/EmuELEC，但按设备维护。
 2. **系统层**：只读 rootfs、FreeTV 桌面、Agent、Game Session、RetroArch Host、签名的最小核心集。
 3. **用户层**：ROM、BIOS、存档、手柄覆盖、收藏、兼容性缓存；不放系统镜像。
-4. **Android 层**：基础 APK、外置/独立 Game Host、按 ABI 的核心包；不通过系统 OTA 覆盖用户 SAF 内容。
+4. **Android 层**：基础 APK、外置 RetroArch/后续独立 Game Host、按 ABI 的核心包；不通过系统 OTA 覆盖用户 SAF 内容。
 
 ### 12.2 更新原则
 
@@ -314,7 +315,7 @@ FreeTV 游戏库
 
 1. 冷启动到游戏画面有明确会话 ID 和状态事件，Host 崩溃时桌面/bot 不退出。
 2. 一次启动、方向/确认输入、暂停、保存、恢复、退出完整成功；重新进入能读取 SRAM 或明确标记不支持的 savestate。
-3. 游戏中媒体音频停止，退出后恢复；后台云 LLM/KWS 的暂停/恢复事件可审计。
+3. 游戏中媒体音频停止，退出后恢复；后台云 LLM/KWS（若启用）的暂停/恢复事件可审计。
 4. 断连手柄按配置暂停或提示；重新连接回到原玩家槽位。
 5. `game.launch`、`game.session.control`、`game.library.list`、`game.controller.status`、`game.core.list` 经统一 Tool Router 调用，有超时、错误码与审计。
 6. AVD 与 Linux/QEMU 至少各有一条可重复脚本；记录版本、核心 commit、License、命令与结果，不要求真实手机跑分。
@@ -323,11 +324,11 @@ FreeTV 游戏库
 
 | 里程碑 | 交付 | 验收重点 |
 |---|---|---|
-| M1：Android 真机基本游戏 | SAF 导入、RetroArch Adapter、一个蓝牙手柄、2GB/4GB 两档 | 杀后台/拔存储/断连/温控不丢存档 |
+| M1：首个真机基本游戏（机型待定，阶段 1 前选定） | SAF 导入、外置 RetroArch Adapter、一个蓝牙手柄、按所选真机内存档位调参 | 杀后台/拔存储/断连/温控不丢存档；首批核心逐游戏验收 |
 | M2：统一游戏库与内容管理 | 增量扫描、收藏、兼容状态、封面本地缓存、存档导出 | 不重复扫描、不越权、删除确认完整 |
-| M3：Linux 设备镜像 | systemd Host、只读系统 + userdata、一个 Amlogic 或 Rockchip 设备 | OTA 不丢用户数据，显示/音频/手柄可用 |
-| M4：独立 Game Host | 稳定 IPC、状态回调、cgroup/进程隔离、核心包签名 | Host 崩溃可诊断，核心安装可回滚 |
-| M5：多设备与前端扩展 | 更多 SoC、ES/Pegasus 外置适配、掌机/电视模式 | 同一游戏库协议，无双数据源与权限旁路 |
+| M3：Linux 设备镜像 | systemd 会话控制、只读系统 + userdata、一个 Amlogic 或 Rockchip 设备 | OTA 不丢用户数据，显示/音频/手柄可用 |
+| M4（阶段 B）：独立 GPL Game Host | 稳定 IPC、状态回调、cgroup/进程隔离、核心包签名 | Host 崩溃可诊断，核心安装可回滚 |
+| M5：多设备与按需前端扩展 | 更多 SoC、按需 ES/Pegasus 外置适配、掌机/电视模式 | 同一游戏库协议，无双数据源与权限旁路 |
 | M6：高级能力 | 可选加密云存档、每游戏性能配置、更多独立模拟器 | 默认关闭出域，兼容与合规逐项验收 |
 
 ## 14. 可直接拆分的工单
@@ -344,15 +345,17 @@ FreeTV 游戏库
 | `game-library` | 扫描、去重、收藏、最近游玩、兼容矩阵 | game-contracts | 1–2 |
 | `game-resource-arbiter` | 内存/温度档位、媒体与 bot 资源仲裁 | game-session-mock | 1–2 |
 | `game-linux-image` | QEMU 后接一个真实设备、userdata 与升级 | game-libretro-2048 | 3 |
-| `game-host-ipc` | 独立 GPL Host、核心清单、签名与回滚 | M1/M2 复盘 | 4 |
+| `game-first-cores` | NES/SNES/GBA/世嘉 MD/PS1 核心清单、license 与逐游戏兼容矩阵 | 首个真机选定 | 1 |
+| `game-host-ipc` | 后续阶段 B 独立 GPL Host、核心清单、签名与回滚 | M1/M2 复盘 | 后续 B |
 | `game-compliance` | SBOM、对应源码、License/内容发布阻断检查 | 每个发布里程碑 | 持续 |
 
-## 15. 待用户拍板的关键问题
+## 15. 评审结论与唯一遗留待定项
 
-1. **首个真实设备阵营**：优先一台旧 Android 手机，还是一块 Amlogic/Rockchip 盒子？建议先指定一台 4GB Android 真机，同时保留 AVD/QEMU。
-2. **阶段 0 引擎集成方式**：先外置 RetroArch APK/进程，还是直接构建独立 GPL Game Host？建议先外置验证，状态回调不足再自建 Host。
-3. **Linux 全屏前端**：只用 FreeTV 游戏库，还是同时维护 ES/Pegasus 适配？建议阶段 0–2 只做 FreeTV 游戏库。
-4. **首批核心范围**：建议 2048 + 8/16 位 + PS1 轻量核心起步；是否把 PSP/N64 列入早期验收，会显著增加设备适配工作量。
-5. **内容导入与儿童权限**：是否首发就需要多用户/儿童模式、存档导出和局域网导入？建议首发只做单管理员 + 本地导入 + 删除确认。
+七项评审决定中与游戏相关的结论已落入正文与 [`../../ledger/decisions.md`](../../ledger/decisions.md)：
 
-在以上问题拍板前，本文不作为全局架构决策写入 `ledger/decisions.md`；实现仍从阶段 0 的可逆小任务开始。
+- 阶段 0/1 使用外置 RetroArch；独立 GPL Game Host 放后续阶段 B。
+- 阶段 0/1 Linux 不引入 EmulationStation/Pegasus；游戏入口统一为 FreeTV 游戏库界面，后续按需评估外置前端。
+- 首批核心固定为 NES、SNES、GBA、世嘉 MD、PS1；PSP/N64 等真机验证后再定。
+- Agent 与 bot 侧按本地规则优先，远端 Orca/云按统一 Provider 策略，游戏期资源优先给游戏；小飞默认按键说话，KWS 默认关。
+
+**唯一遗留待定项：首个游戏真机尚未指定。** 阶段 0 固定在 AVD/QEMU 验收；阶段 1 前选定一台真机并记录其 SoC/GPU/内存档位，再确定首批核心的真机兼容矩阵。本设计不写死具体机型，也不把 PSP/N64 列入早期验收。
