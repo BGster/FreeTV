@@ -4,6 +4,7 @@
 
 | feature | 标题 | 状态 | 最近更新 |
 | --- | --- | --- | --- |
+| [`technical-routes`](technical-routes.md) | 技术路线调研：Android TV 系统改造 vs Linux + TV 应用 | 完成 | 2026-12-21 |
 | [`open-source-landscape`](open-source-landscape.md) | 开源项目调研：可复用地图与上游跟随策略 | 完成 | 2026-12-21 |
 
 ## 工单模板
