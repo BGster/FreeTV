@@ -1,15 +1,17 @@
 # 开源项目调研：可复用地图与上游跟随策略
 
+- **状态**：调研完成，作为候选项目地图保留。**2026-12-21 全系统最小化最终收敛**：阶段 0 只实际使用 Android Emulator（AVD）、ADB/Intent 固定模板，可选宿主机 `orca serve` 与固定 WAV 的 `sherpa-onnx`；其余项目按真实需求再立项做薄适配/外置工具，不批量引入，不预建通用适配层/插件宿主。
 - **日期**：2026-12-21
 - **目的**：为 FreeTV 五大能力 + 底层抽象层盘点可复用开源项目，并建立「持续跟随上游更新并适配」的机制。
 - **检索方法**：GitHub 优先（`gh search repos` + `gh api` 核验 star / license / 最近推送时间），网页搜索仅作补充；数据为 2026-12-21 快照，后续以 [`ledger/upstreams.md`](../../ledger/upstreams.md) 跟踪为准。
 
 ## 1. 结论摘要（先看这里）
 
-- **直接集成（核心复用）**
-  - 调试接口 / 远程控制：`Genymobile/scrcpy`（Apache-2.0，158.7k★，持续活跃）承担投屏 + 按键/文本/应用控制 + 录屏；Web 跨端补 `yume-chan/ya-webadb`（MIT）；电视网络遥控协议补 `tronikos/androidtvremote2`（Apache-2.0）；局域网多端互联可参考 `KDE/kdeconnect-android`。
+- **阶段 0 最小组合（只保留必需）**：Android Emulator（AVD，Google，专有 SDK 条款）+ platform-tools 的 ADB/Intent 固定模板（Apache-2.0）；Planner 默认宿主机脚本规则，可选 `orca serve` + MCP；固定 WAV 离线 ASR 可选 `k2-fsa/sherpa-onnx`（Apache-2.0）。不接真实媒体/同步源/设置/刷机/Linux 后端，不做常驻 KWS。
+- **候选池（按需引入，不代表阶段 0 交付）**
+  - 调试/远程：`Genymobile/scrcpy`（Apache-2.0，158.7k★）人工调试可用，后续做投屏/远程控制时再评估集成；Web 端 `yume-chan/ya-webadb`（MIT）、TV 网络遥控 `tronikos/androidtvremote2`（Apache-2.0）均为候选。`KDE/kdeconnect-android` 仅协议参考。
   - 刷机适配：`bkerler/mtkclient`（联发科，GPL-3.0）与 `bkerler/edl`（高通，GPL-3.0）作为刷写引擎候选（以独立进程/外部工具集成隔离 GPL）；`ssut/payload-dumper-go`（Apache-2.0）处理 OTA payload；fastboot 作为标准路径。
-  - 语音控制：`k2-fsa/sherpa-onnx`（Apache-2.0，16.8k★）做离线 ASR/TTS/唤醒词；`ggml-org/whisper.cpp`（MIT）做高质量离线转写；`78/xiaozhi-esp32` + `xinnan-tech/xiaozhi-esp32-server` + `xiaozhi-mobile`（MIT）作为端到端语音助手/服务端参考实现；实时编排可参考 `livekit/agents`（Apache-2.0）或 `pipecat-ai/pipecat`（BSD-2）。
+  - 语音控制：`k2-fsa/sherpa-onnx`（Apache-2.0，16.8k★）阶段 0 仅可选固定 WAV 离线 ASR（宿主机软件验证），不做常驻 KWS/Android 集成；`ggml-org/whisper.cpp`（MIT）等为备选；`78/xiaozhi-esp32` 等只作交互/协议参考，不引入编排框架。
   - 自动同步源：`ImranR98/Obtainium`（GPL-3.0）的「GitHub Releases / 源跟踪更新」模型最贴近需求，可借鉴其源解析与更新逻辑（独立进程或重写核心）；应用商店可参考 `whyorean/AuroraStore`、F-Droid；媒体服务器/客户端参考 `jellyfin/jellyfin`、`jellyfin/jellyfin-androidtv`、`xbmc/xbmc`。
   - 媒体播放 / TV 生态：`FongMi/TV`（GPL-3.0，11.2k★）是 TVBox 播放器主力参考；`Guovin/iptv-api`（26.7k★）、`youhunwl/TVAPP`（Apache-2.0，31.7k★）、`qist/tvbox`（无 license，仅参考）可作片源与配置源生态。
   - Launcher / 电视桌面：`LeanBitLab/LtvLauncher`（GPL-3.0，536★，活跃，FLauncher 活跃分支）与 `osrosal/flauncher`（GPL-3.0，维护趋缓）；`Null9797/halo-tv`（1.8k★，Other）、`fk0u/once-home`（GPL-3.0）。`Projectivy`（`spocky/miproja1`）**闭源**，只可参考交互，不可改造分发。
@@ -29,7 +31,7 @@
 
 | 项目 | ★ | License | 最近推送 | 复用方式 | 说明 |
 | --- | ---: | --- | --- | --- | --- |
-| `Genymobile/scrcpy` | 158,728 | Apache-2.0 | 2026-12-21 | 直接集成（首选） | 投屏、按键/触控/文本、剪贴板、文件拖拽、录屏；含 `scrcpy-server` 可嵌入 |
+| `Genymobile/scrcpy` | 158,728 | Apache-2.0 | 2026-12-21 | 人工调试/后续候选（阶段 0 不接入） | 投屏、按键/触控/文本、剪贴板、文件拖拽、录屏；含 `scrcpy-server` 可嵌入 |
 | `yume-chan/ya-webadb` | 3,329 | MIT | 2026-12-17 | 集成 | 浏览器/Node 上的 ADB 实现，适合做 Web 遥控/调试台 |
 | `NetrisTV/ws-scrcpy` | 2,644 | MIT | 2026-11-16 | 参考/可选 | WebSocket 版 scrcpy Web 前端 |
 | `barry-ran/QtScrcpy` | 33,377 | Apache-2.0 | 2026-10-15 | 参考 | 桌面 GUI 封装 scrcpy 的做法 |
@@ -67,7 +69,7 @@
 
 | 项目 | ★ | License | 最近推送 | 复用方式 | 说明 |
 | --- | ---: | --- | --- | --- | --- |
-| `k2-fsa/sherpa-onnx` | 16,750 | Apache-2.0 | 2026-12-20 | 直接集成（首选） | 离线 ASR/TTS/关键词唤醒，有 Android 产物 |
+| `k2-fsa/sherpa-onnx` | 16,750 | Apache-2.0 | 2026-12-20 | 阶段 0 可选（固定 WAV 离线 ASR） | 离线 ASR/TTS/关键词唤醒；阶段 0 仅宿主机固定 WAV 转文本，不做常驻 KWS，阶段 1+ 再评估按键说话 |
 | `ggml-org/whisper.cpp` | 56,309 | MIT | 2026-12-11 | 集成/备选 | 离线 Whisper 转写，准确率高、资源占用较高 |
 | `alphacep/vosk-api` | 15,335 | Apache-2.0 | 2026-12-15 | 备选 | 轻量离线 ASR，模型生态成熟 |
 | `dscripka/openWakeWord` | 3,030 | Apache-2.0 | 2025-12-30 | 谨慎 | 唤醒词；近一年无更新，需评估或自训模型 |
@@ -115,17 +117,17 @@
 | `Ichiro786/TV-Pilot` | 0 | MIT | 2026-12-14 | 仅参考 | AI TV 遥控概念 |
 | `chadakenn/Kellies-Voice` | 26 | GPL-3.0 | 2026-11-24 | 仅参考 | 语音 TV 助手 |
 
-## 3. 对位 FreeTV 能力的落地建议
+## 3. 与 FreeTV 能力的关系（候选，不预建）
 
-| FreeTV 能力 | 首选复用 | FreeTV 自研部分 |
+| FreeTV 能力 | 候选上游 | 当前阶段立场 |
 | --- | --- | --- |
-| 快速刷机适配 | mtkclient / edl / payload-dumper-go / fastboot | 设备识别、适配模板、刷写编排、机型扩展接口 |
-| 调试接口 | scrcpy（录屏/按键/文本）、ya-webadb（Web 端）、adb | 统一调试抽象接口与本地/远端代理 |
-| 远程控制 | scrcpy、androidtvremote2、KDE Connect 协议参考 | 抽象「输入设备」接口、鉴权、多端统一控制面 |
-| 自动同步源 | Obtainium 模型、GitHub Releases API、F-Droid 索引、Jellyfin、FongMi/TV | 源定义 schema、同步调度、增量/重试、签名校验 |
-| 语音控制 | sherpa-onnx（ASR/TTS/KWS）、whisper.cpp、xiaozhi 协议参考 | 语音指令 → 设备能力调用的意图层与技能接口 |
-| 底层抽象层 | QEMU/AVD（软件实现）；真机 ADB/fastboot（硬件实现） | 设备能力接口定义、两套实现、mock/QEMU 驱动 |
-| TV 桌面/体验 | LtvLauncher / phonebox 架构参考 | 面向旧手机的 FreeTV 桌面与 AI 入口 |
+| 阶段 0 输入/规划/执行 | 宿主机脚本规则、可选 Orca `orca serve`、AVD + ADB/Intent | **唯一阶段 0 实现**；只做最小闭环 |
+| 语音控制 | `sherpa-onnx`（固定 WAV 文件离线 ASR 可选） | TTS 用系统能力/日志，不做常驻 KWS/本地模型；真机按键说话阶段 1 再验证 |
+| 调试接口 | 人工 ADB/`scrcpy`；ya-webadb 等 | 阶段 0 不向 Agent 暴露任意 shell/scrcpy；远程调试工具后续按需 |
+| 快速刷机适配 | mtkclient / edl / payload-dumper-go / fastboot | 延后；不预建机型矩阵/刷机编排/适配层 |
+| 远程控制 | androidtvremote2、scrcpy、手机 App/Web | 延后；阶段 0 不开发多端配对/控制面 |
+| 自动同步源 | Obtainium 模型、GitHub Releases、F-Droid、Jellyfin、FongMi/TV | 延后；不先做通用同步调度/源平台 |
+| TV 桌面/体验 | LtvLauncher / phonebox 架构参考 | 阶段 0 只做最小 Demo TV Activity + mock 媒体页，不造完整 Launcher |
 
 ## 4. 许可与集成边界
 
@@ -139,16 +141,13 @@
 > 用户要求：**后续持续跟随更新适配**；**搜开源项目时提高 GitHub 的搜索权重**。
 
 1. **上游台账**：[`ledger/upstreams.md`](../../ledger/upstreams.md) 登记每个引入项目的仓库、用途、复用方式、当前版本/commit、适配层位置、跟踪渠道（Releases / commits）、最近核验与下次复核日期。
-2. **适配层隔离**：每个外部项目只通过 FreeTV 内部 adapter 使用（如 `DeviceControlAdapter`、`SourceSyncAdapter`、`FlashingEngineAdapter`），上游升级只改 adapter 与对应契约测试，业务层不直接依赖上游 API。
-3. **版本固定 + 升级流程**：引入时固定版本/commit 或校验和；升级走「发现更新 → 评估 breaking changes / license 变化 → 适配改动 → 回归测试 → 更新台账 → 决策留痕（如涉及替换/放弃）」。
-4. **定期巡检**：
-   - 每周检查台账内项目的 GitHub Releases 与默认分支 commit；有新版本/重要变更产出简报，重大变更建立工单（feature 名）跟进。
-   - 每季度重跑一次 GitHub 优先的开源检索，发现新项目、替代品与活跃度变化。
-   - 关键项目关注其安全公告与 license 变更。
+2. **薄隔离，不预建适配框架**：只有真正引入的项目才做最小进程/薄适配边界（如后来引入的独立 GPL 工具外置运行），候选阶段不写 adapter、不定义空接口；复用边界以本文和 [`ledger/upstreams.md`](../../ledger/upstreams.md) 记录。
+3. **版本固定 + 升级流程**：实际引入时固定版本/commit 或校验和；升级走「发现更新 → 评估 breaking changes / license 变化 → 最小改动 → 回归测试 → 更新台账 → 决策留痕」。
+4. **按需巡检**：阶段 0 不启用自动巡检任务；对实际引入或重点候选项目，在需要引入/评估前核验 GitHub Releases 与默认分支 commit，并检查安全公告与 license 变更；每季度重跑调研非强制前置。
 5. **搜索口径**：新调研一律先 `gh search repos` / `gh api` 看 stars、最近推送、license、archived，再网页补充；不凭旧印象选型。
 
 ## 6. 下一步建议
 
-- 建立 `ledger/upstreams.md` 初始清单（本次已创建：仅列高优先级候选，正式引入时补版本与适配层位置）。
-- 开启每周上游巡检（Orca 定时任务），产出变更简报；用户确认后启用。
-- 在 QEMU 最小闭环中优先验证 scrcpy（adb 调试/控制）与 sherpa-onnx（语音）的 Android 侧可运行性。
+- 阶段 0 只按 [`agent-runtime.md`](../design/agent-runtime.md) 搭最小闭环：AVD、脚本 Planner（可选 `orca serve`）、ADB/Intent 工具网关、5 个工具、mock Demo TV/媒体页与 JSONL 审计。
+- `ledger/upstreams.md` 保留为候选台账；只有状态变成「已引入」时才补版本/commit、最小接入位置与核验日期，不为候选项目提前写适配代码。
+- `sherpa-onnx` 仅在阶段 0 可选固定 WAV 离线转写验证；scrcpy/刷机/媒体/桌面等按阶段 1+ 的真实需求单独立项，不拖慢当前 MVP。
