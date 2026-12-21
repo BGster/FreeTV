@@ -1,12 +1,12 @@
 # FreeTV 参考系统调研：游戏、媒体与常驻服务
 
-> 状态：调研草案，待用户评审。核验日期：2026-12-21。
+> 状态：调研完成；2026-12-21 Agent / 游戏系统评审结论已同步，技术事实后续按上游台账巡检。核验日期：2026-12-21。
 > 方法：GitHub 仓库元数据、README、构建入口与 License 为主；官网只补未发布在 GitHub Releases 的版本信息。Star 和最近推送是活跃度快照，不代表适配质量。
 
 ## 结论先行
 
 1. **FreeTV 不应从 EmuELEC、Batocera 或 Lakka fork 出一个新发行版。** 它们解决的是“整块板卡启动后只运行游戏/媒体”的问题；FreeTV 还要同时承接旧手机 Android 主线、桌面、媒体、常驻 bot、双后端与远程控制，直接换底座会丢失主线能力。
-2. **游戏采用“统一游戏库 + 独立 Game Host + RetroArch/libretro 生态”的路线。** 优先复用核心清单、设备配置、手柄映射、性能档位与 `/userdata` 数据布局经验；GPL 前端/核心放在独立进程，FreeTV 通过协议调用，不把整套 GPL 发行版链入桌面或 Agent。
+2. **游戏采用“统一游戏库 + 外置 RetroArch（阶段 0/1）→ 后续独立 GPL Game Host + RetroArch/libretro 生态”的路线。** 优先复用核心清单、设备配置、手柄映射、性能档位与 `/userdata` 数据布局经验；FreeTV 通过协议调用外置引擎/独立进程，不把整套 GPL 发行版链入桌面或 Agent。
 3. **EmuELEC 是最贴近 FreeTV 目标的参考，不是可直接复用的 Android 方案。** 它证明 Amlogic 低成本盒子上“游戏前端 + libretro + 自启 + 可更新镜像”可行；但当前主仓为 aarch64、明确不再包含 Kodi，也不提供旧手机 Android 应用兼容路径。
 4. **Batocera 是设备工程与持续运营的主要样板，Lakka 是极简运行链路样板。** 前者适合借鉴板卡/SoC 分层、构建与升级，后者适合借鉴 RetroArch 直接自启和最小依赖；CoreELEC/LibreELEC 主要补媒体与 Linux 镜像底座。
 5. **Recalbox 只能做架构观察，不能把其发行版原创代码默认纳入商业产品。** 当前 GitLab License 明确限制销售和商业使用。RetroPie 更适合借鉴安装脚本与配置生成，不适合作为 FreeTV 镜像底座。
@@ -74,10 +74,10 @@
 
 | 组件 | 核验结果 | FreeTV 用法 |
 |---|---|---|
-| [RetroArch](https://github.com/libretro/RetroArch) | 14,888★，2026-12-21 推送，GPL-3.0-or-later，[v1.22.2](https://github.com/libretro/RetroArch/releases/tag/v1.22.2) | 阶段 0 外置引擎；负责核心、音视频、输入与游戏内菜单 |
+| [RetroArch](https://github.com/libretro/RetroArch) | 14,888★，2026-12-21 推送，GPL-3.0-or-later，[v1.22.2](https://github.com/libretro/RetroArch/releases/tag/v1.22.2) | 阶段 0/1 外置引擎，由 `game.launch` 拉起已安装实例；负责核心、音视频、输入与游戏内菜单 |
 | [libretro-2048](https://github.com/libretro/libretro-2048) | Unlicense，可直接运行内容、无需用户 ROM | 阶段 0 无 ROM 验收核心；构建依赖仍需记录 |
-| [Pegasus](https://github.com/mmatyas/pegasus-frontend) | 1,957★，2026-12-01 推送，GPL-3.0；Qt/QML + SDL/Qt Gamepad，README 列 Android/Linux/RPi 等 | 可做独立 Linux 游戏前端；通过进程/文件协议接 FreeTV，不链入闭源桌面 |
-| [batocera-emulationstation](https://github.com/batocera-linux/batocera-emulationstation) | MIT，活跃维护 | 可单独评估 Linux 手柄优先前端；不等于整个 Batocera 都是 MIT |
+| [Pegasus](https://github.com/mmatyas/pegasus-frontend) | 1,957★，2026-12-01 推送，GPL-3.0；Qt/QML + SDL/Qt Gamepad，README 列 Android/Linux/RPi 等 | 阶段 0/1 不引入；后续按需评估独立 Linux 前端，不形成第二套游戏库 |
+| [batocera-emulationstation](https://github.com/batocera-linux/batocera-emulationstation) | MIT，活跃维护 | 阶段 0/1 不引入；后续可单独评估 Linux 手柄优先前端；不等于整个 Batocera 都是 MIT |
 | [RetroPie EmulationStation](https://github.com/RetroPie/EmulationStation) | 活跃分支，组件 License 需逐项确认 | 只作前端与输入配置参考，不作为默认依赖 |
 
 ## 非游戏系统的补充参照
@@ -94,10 +94,10 @@
 | 维度 | 采用 | 不采用 |
 |---|---|---|
 | 产品底座 | Android 主线 + Linux 后端，游戏库/会话/工具为统一产品能力 | fork 某个复古游戏发行版替代 FreeTV |
-| 引擎 | RetroArch/libretro 外部 Game Host，按设备选择核心 | 每个模拟器独立接入桌面、各自管理存档 |
-| 前端 | FreeTV 统一游戏库；Linux 可外接 ES/Pegasus | 多个前端同时常驻、重复扫描 ROM |
+| 引擎 | 阶段 0/1 外置 RetroArch/libretro，后续阶段 B 按需独立 GPL Game Host；按设备选择核心 | 每个模拟器独立接入桌面、各自管理存档 |
+| 前端 | FreeTV 统一游戏库；阶段 0/1 Linux 不引入 ES/Pegasus，后续按需外接 | 多个前端同时常驻、重复扫描 ROM |
 | 镜像 | 只读系统、可写 userdata、可回滚升级、设备专属构建 | 通用镜像强刷所有手机；运行时无校验下载核心 |
 | 常驻服务 | bot 低资源驻留，游戏运行时让出麦克风/LLM/后台下载 | 云 LLM、KWS、多个模拟器与媒体服务长期并行抢内存 |
 | 合规 | 逐组件 SBOM、GPL 源码交付、非商业组件隔离、ROM/BIOS 用户自备 | 用“进程分开”宣称没有 GPL 义务，或随镜像内置商业 ROM/BIOS |
 
-游戏系统的产品与实现草案见 [gaming.md](../design/gaming.md)。
+游戏系统的产品与实现定稿见 [gaming.md](../design/gaming.md)；首批核心 NES/SNES/GBA/世嘉 MD/PS1，PSP/N64 等真机验证后再定。
