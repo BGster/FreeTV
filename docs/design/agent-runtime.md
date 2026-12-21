@@ -1,359 +1,372 @@
-# FreeTV 常驻 AI Bot：Agent Runtime 设计草案
+# FreeTV 常驻 AI Bot 与运行时设计（草案）
 
-> 状态：草案待用户评审（2026-12-21）。本文是评审与阶段 0 拆任务的输入，不代表实现已完成或用户已拍板。
->
-> 配套设计：[Tool 系统设计](tools.md) · [技术路线](../research/technical-routes.md) · [开源地图](../research/open-source-landscape.md) · [工单 `agent-design`](../../ledger/tickets/agent-design.md)
+> 状态：**草案待用户评审**（2026-12-21）。只定义架构、边界与阶段 0 验证闭环，不包含业务实现代码。
+> 关联设计：[`tools.md`](./tools.md)；上游调研来源见 [`../research/open-source-landscape.md`](../research/open-source-landscape.md)。
 
 ## 1. 结论先行
 
-FreeTV 需要一个**常驻在盒子上的设备助手**，而不是一个独立聊天页面：它接受遥控器、手机、语音和桌面入口的指令，在用户授权范围内理解意图、调用受控工具，最后用语音、卡片或实际动作反馈。首版优先保证**断网仍能完成高频控制**，再逐步接入本地小模型和可选的云端 LLM。
-
-核心取舍如下：
-
-| 议题 | 草案结论 | 为什么不走另一条路 |
+| 问题 | 本草案建议 | 理由 |
 | --- | --- | --- |
-| 运行位置 | Android 盒子上的前台服务，属于 FreeTV 系统能力；阶段 0 在 AVD 验证 | 不先改 SystemServer 或要求 root；A1 特权系统集成留作后续增强 |
-| 进程边界 | 核心服务独立于桌面 UI；语音和本地模型按需拆进程、可被系统回收 | 避免一个大而全常驻进程拖垮 2–8GB 旧手机，也不让桌面崩溃带走助手 |
-| 意图与规划 | 离线规则快路径优先；Provider 可插拔；阶段 0 用脚本 Provider + 本地 OpenAI 兼容桩验证 function calling | 不让“必须先有云 Key”阻塞产品闭环，也不让 LLM 成为唯一入口 |
-| 工具执行 | 所有动作统一经过 Tool Registry 和 Policy，模型只产出受 Schema 约束的工具调用 | LLM 不能直接操作设备，也不能通过 MCP 或提示词绕过权限 |
-| 离线能力 | 音量、启动应用、搜索播放、基础设置、本地媒体等高频指令不依赖云；云不可用时明确降级，不暗中换供应商 | 断网、隐私和低成本是旧手机电视盒子的基本盘 |
-| 默认云策略 | 默认关闭云端规划；用户配置 Provider 并同意发送范围后才可用；屏幕和原始音频不出设备除非单次明确授权 | 家庭大屏包含账号、输入内容等敏感数据，不能以“方便”为由默认外传 |
-| 语音常驻 | 阶段 0 用按键说话（PTT）+ 固定音频/真实 ASR；常开唤醒词作为用户主动开启的可选能力 | Android 普通应用开机后不能在后台直接启动麦克风前台服务，设计必须兑现平台约束 |
+| Bot 在哪运行 | **设备侧常驻守护进程 `freetv-agentd` + 本地策略/工具网关**；规划器可外接 Orca Runtime，也可退化到设备内置规则/小模型 | 旧手机是 2–8GB 内存设备，不能假设常驻 Electron/Node；同时不能把工具执行权交给网络对端 |
+| Orca Runtime 怎么用 | **优先复用 Orca 作为规划与控制面（首选）**：Linux/PC 盒子上用 `orca serve` 无头常驻；Android 旧手机默认走轻量设备守护进程，可连回同局域网 Orca；保留独立 Planner 实现作为替代 | Orca 已有 headless serve、会话、Bot、MCP、自动化与移动端配对能力，不必重造控制面；但 Orca 当前产品形态是桌面/服务端多 Agent 工作台，不是 Android 前台服务，2GB 旧手机不能硬塞 |
+| 工具协议 | **内部规范以 MCP 为兼容基线，内部注册表保留风险/权限/确认元数据；额外提供 OpenAI tools 风格导出适配** | 设备能力需要细粒度策略与审计，不能把 MCP 描述文本直接当权限；MCP 生态可直接复用，外部 MCP 默认隔离/只读 |
+| 输入与交互 | 语音（KWS→ASR）、遥控器、手机 App/Web、截屏/UI 树统一进 `Input Gateway`；输出来自 TTS、桌面卡片/弹窗与设备动作 | 不把 Bot 绑死在某一种输入上；所有通道共享同一会话与确认策略 |
+| 低内存策略 | `Module Supervisor` 按设备内存、当前模式、使用频率懒加载/自动卸载 ASR、TTS、视觉、游戏辅助、本地 LLM；空闲回落到规则快路径 | 常驻 ≠ 所有模块常驻；2–4GB 设备保底语音+遥控+远程，8GB 才考虑本地小模型 |
+| 游戏系统模式 | 作为**可选 profile/模块**接入，不并入 Agent 核心：游戏前端/模拟器/手柄服务按需启动，游戏类工具走同一 Policy；GPL/非 OSI 组件进程级外置 | 覆盖旧手机改掌机/主机与 Android 盒子双场景，同时守住开源合规 |
+| 阶段 0 验收 | 在 Android TV AVD 上跑通「打开 B 站搜〈某电影〉」：文本/离线 ASR → Orca（或脚本化 Planner）→ MCP 工具调用 → 设备 Gateway 策略校验 → 模拟器动作 → TTS 回执 | 单条链路覆盖输入、规划、策略、工具、感知反馈、审计；先 mock 外部依赖，不等真机与真 App |
 
-**不做什么**（首版明确排除）：
+**核心取舍一句话**：Agent 的“大脑”可插拔，设备工具执行边界永远在本地；先复用 Orca Runtime 验证控制面，再决定旧手机端是否需要完整内置 Planner。
 
-- 不做通用闲聊陪伴、摄像头监控、儿童看护或主动监听用户对话。
-- 不把刷机、解锁 Bootloader、整机擦除、任意 shell 作为 Agent 可自由调用的能力；这些属于用户显式操作的外部工具，仅允许预定义、可审计的入口。
-- 不自建内容源、不绕过 DRM/会员/版权限制。媒体工具只调用已有应用、用户配置的合法源和公开接口。
-- 不把屏幕截图、原始音频、长期记忆默认发送给云端，也不做跨用户画像。
-- 不做多 Agent 自治、并行人格或浏览器自动化平台；阶段 0 只有一个设备上的一线会话。
+## 2. 定位与边界
 
----
+### 2.1 产品定位
 
-## 2. 定位与现有系统的关系
+FreeTV 的常驻 Bot 是运行在旧手机改造 AI 电视盒子上、随系统启动常驻的语音/遥控/远程助手：
+
+- **电视场景**：找片、切应用、调音量/亮度/输入源、IPTV 直播与媒体库播放控制、投屏、提醒。
+- **设备管家**：同步源刷新、应用安装卸载（需授权）、网络/蓝牙设置、日志诊断（调试模式）。
+- **娱乐扩展**：复古游戏模式、旧手机作为手柄/副屏/游戏主机时的游戏会话控制。
+- **远程入口**：手机 App/Web 通过局域网或配对连接发起指令、看状态、处理高危确认。
+
+它**不是**通用桌面 Agent：不提供无限文件系统/任意 shell 能力，不默认定时外联云端，不替用户静默安装来源不明软件。
+
+### 2.2 与 FreeTV 其他层的关系
 
 ```mermaid
-flowchart LR
-    subgraph Inputs[输入与入口]
-        Voice[语音：PTT / 可选 KWS + ASR]
-        Remote[手机 App / Web 管理员]
-        DesktopUI[FreeTV 桌面卡片与遥控器]
-        Screen[屏幕/UI 感知]
-    end
-
-    subgraph Agent[Agent Runtime 进程]
-        Core[会话状态机 / Router / Planner]
-        Registry[Tool Registry]
-        Policy[Policy & Permission]
-        Memory[会话与偏好记忆]
-        Provider[规则 / 本地 / 云端 Provider]
-    end
-
-    subgraph Platform[能力适配层]
-        Cap[统一 Capability 接口]
-        Android[Android 后端]
-        Linux[Linux 后端]
-        External[外置可选服务适配器]
-    end
-
-    Voice --> Core
-    Remote --> Core
-    DesktopUI --> Core
-    Core <--> Provider
-    Core --> Registry --> Policy --> Cap
-    Core <--> Memory
-    Core --> Screen
-    Cap --> Android
-    Cap --> Linux
-    Cap --> External
-    Core --> Feedback[反馈：TTS / 桌面卡片 / 通知 / 动作]
-    Feedback --> DesktopUI
-    Feedback --> Voice
+flowchart TB
+  UI[FreeTV 桌面 / Launcher] -->|卡片、焦点、弹窗| Agent[freetv-agentd]
+  Input[语音 / 遥控器 / 手机 App/Web] --> Agent
+  Agent -->|能力调用| Cap[Capability Adapter Layer]
+  Cap --> AB[Android Backend]
+  Cap --> LB[Linux Backend]
+  AB --> Dev[Android 设备能力 / MediaSession / Accessibility / Intent]
+  LB --> LDev[systemd / D-Bus / udev / CLI 白名单]
+  Agent -.可插拔规划.-> Planner[Orca Runtime / 规则 / 本地小模型 / 云端 LLM]
+  Planner -.MCP.-> Agent
+  Cap --> Ext[外置媒体与游戏组件]
+  Ext --> Media[TVBox/FongMi、Jellyfin、Kodi]
+  Ext --> Game[Game Frontend / RetroArch 等]
 ```
 
-| 已有或规划组件 | 与 Agent 的关系 | 不被替代的边界 |
-| --- | --- | --- |
-| FreeTV 桌面 | 提供语音入口、状态指示、意图确认卡片、结果通知和设置页 | 桌面不实现规划与权限；Agent 也负责不了桌面渲染 |
-| 底层抽象层 | Agent 通过 `Capability` 调用设备、媒体、设置、同步等能力，不直接绑定具体机型或应用 | 抽象层管“设备怎么做”，Policy 管“Agent 能不能做” |
-| sherpa-onnx | 作为 `VoiceAdapter` 的本地 ASR/TTS/KWS 实现，优先完全离线 | 语音框架不是 Agent 会话或工具调度器，模型生命周期由语音进程管理 |
-| scrcpy / ya-webadb / androidtvremote2 | 远程镜像、按键、文本注入等能力的适配来源之一；远程管理链路也复用其通道 | 镜像通道不等于授权；不能把隐藏的 ADB shell 暴露给 LLM |
-| 同步源 / Obtainium 类组件 | 经 `source_*` 工具触发检查、刷新、安装等动作 | Agent 不自行信任新源，不绕过签名校验和用户确认 |
-| 云端 LLM | 可插拔 Provider，只看到本次所需最小上下文和已授权的工具声明 | 不直接访问设备 API、数据库、密钥或任意网络地址 |
-
----
+- **FreeTV 桌面/布局**：只消费 Agent 的 UI 事件（卡片、通知、确认弹窗），不承载业务逻辑；无桌面进程时 Agent 仍可通过 TTS/通知工作。
+- **既有抽象层**：继续作为设备能力唯一入口。Agent 不直接写 Android API 或 shell，而是调用 `Capability Adapter Layer` 暴露的统一方法。
+- **sherpa-onnx**：作为可选音频 Provider（KWS/ASR/TTS），由 `Module Supervisor` 管理；未加载时语音入口降级为按键唤起或远程文字。
+- **scrcpy / ya-webadb / androidtvremote2**：是远程/镜像/配对适配器，不是 Agent 内核；scrcpy 仅作短时镜像是调试工具，不作为默认屏幕感知手段。
+- **TVBox/FongMi、Jellyfin、Kodi、IPTV**：作为媒体内容源与播放器适配器；Agent 只调用“搜索/播放/暂停/切台”等领域工具，不内嵌其业务代码。
+- **GPL/AGPL/非 OSI 组件**（如游戏前端、部分复古系统、归档分发仓库）：保持独立进程/独立安装包/独立仓库边界，通过命令行、HTTP、Intent 或 MCP 适配；不把 GPL 代码链接进 Apache/MIT 风格的 Agent 核心。具体许可证以组件随附文件为准。
 
 ## 3. 运行形态与生命周期
 
-### 3.1 进程模型
+### 3.1 部署形态
 
-阶段 0 不一次上很多进程。先保证边界正确，再在真机内存压力下拆分：
+| Profile | 典型硬件 | 常驻主角 | 规划位置 | 说明 |
+| --- | --- | --- | --- | --- |
+| `tv-appliance` | Android 旧手机 4–8GB，接电视 | Android 前台服务 + `freetv-agentd` | 设备规则快路径；局域网 Orca；可选云 LLM | 默认面向存量旧手机；不要求 root |
+| `tv-lite` | Android 2–4GB | 同上，精简模块 | 局域网 Orca / 云端；本地仅规则 | 不常驻本地 LLM/视觉；ASR/TTS 空闲卸载 |
+| `linux-box` | x86/ARM SBC Linux 盒子 | `systemd` 管理的 `freetv-agentd` + 可选 `orca serve` | 本机 Orca 或远端 Provider | 复用 Linux 后端与 Orca 控制面 |
+| `handheld-game` | 旧手机横向改掌机/主机 | 与 `tv-appliance` 共用守护进程 + 游戏 profile | 同上 | 进入游戏模式时挂载游戏模块、手柄/性能/投屏工具 |
 
-| 进程 / 组件 | 职责 | 默认是否常驻 | 说明 |
-| --- | --- | --- | --- |
-| FreeTV 桌面进程 | 桌面前台、卡片、语音按钮、设置页 | 随桌面显示启动 | 崩溃不带走 Agent；通过本机 IPC 调用 Runtime |
-| `:agent` 核心进程 | 前台服务、会话状态机、Tool Registry、Policy、Memory、规则路由、Provider 调度、审计 | 是 | 进程内不加载 ASR/TTS/LLM 大模型，不持有截图 Bitmap |
-| `:voice` 可选进程 | sherpa-onnx ASR、TTS、用户开启后的 KWS；模型和音频缓冲 | 仅在语音启用/识别时绑定 | 作为绑定服务运行；崩溃只影响语音，释放内存可回收 |
-| `:model` 可选进程 | 本地小模型推理（后续） | 否，按需加载 | 阶段 0 不做；内存不足时最先卸载，不阻挡核心控制 |
+### 3.2 进程模型
 
-- **Android 壳用 Kotlin**，以普通应用 + 前台服务交付；`VoiceInteractionService`、Device Owner 等系统身份是后续可选增强，不作为阶段 0 前提。
-- 本机通信使用同一个 `CommandEnvelope` 语义：桌面走 Binder/AIDL 包装；手机/Web 走局域网配对连接，默认关闭；阶段 0 调试入口可走 `adb forward` 到 loopback，不能作为正式安全边界。
-- Linux 后端不在阶段 0 实现；后续作为独立 `freetv-agent` systemd 服务，复用工具 JSON 契约和 Capability 语义，不强行复用 Android 进程内对象。
+```mermaid
+flowchart LR
+  subgraph Android[Android 设备]
+    FGS[FreeTvAgentService 前台服务 Kotlin]
+    GW[freetv-agentd 核心 Rust/Kotlin]
+    ACC[AccessibilityService]
+    MS[MediaSession / NotificationListener]
+    MOD[模块子进程: ASR/TTS/小模型]
+    FGS --> GW
+    ACC --> GW
+    MS --> GW
+    GW -.按需启动/卸载.-> MOD
+  end
+  subgraph Linux[Linux 设备]
+    SD[systemd: freetv-agent.service]
+    GW2[freetv-agentd]
+    ADB[D-Bus / udev / 白名单命令]
+    SD --> GW2 --> ADB
+  end
+  GW <-->|MCP over localhost/LAN/Tailnet| ORCA[Orca Runtime 可选]
+  GW -->|本地规则快路径| GW
+```
 
-### 3.2 Android 启动、重启与平台限制
+**进程边界原则**：
 
-Android 的普通应用做不到“安装后永远在后台开麦克风”。设计直接适配这一限制：
+- 控制面与重模型分进程：ASR、TTS、本地 LLM、视觉分析运行在可被杀死的子进程或独立服务中；核心守护进程保持小而稳。
+- Android 壳负责系统集成（前台服务通知、开机广播、AccessibilityService、MediaSession、TextToSpeech、Intent），核心暴露稳定的工具/策略接口。
+- Linux 侧无 Android 依赖，用 `systemd` 管理，通过 D-Bus/udev/白名单 CLI 落到设备。
 
-1. **首次安装/升级后至少打开一次桌面**：接收 `BOOT_COMPLETED` 前应用不能处于 stopped state；设置页引导授予必要权限和关闭厂商省电限制。无法自动绕过，不诱导用户滥用无障碍弹窗。
-2. **开机启动核心服务**：`BOOT_COMPLETED` 后启动 `:agent` 前台服务，类型为不依赖 while-in-use 权限的设备助手服务（候选 `specialUse`，在目标 SDK 上做实测并写清用途声明）；它只恢复文本/遥控/手机通道和本地规则，不假装已有麦克风。
-3. **麦克风/语音按可见交互启用**：
-   - 普通安装下，用户在桌面点击“启用语音”或按住语音键时启动 `microphone` 前台服务；Android 14+ 禁止从后台创建该 while-in-use 服务。
-   - 开机后语音显示“待激活，请按遥控器语音键”；一次可见交互即可启用，不要求每次说话都回桌面。
-   - 若设备后续进入 A1 模式并授予特权 `VoiceInteractionService` 或 Device Owner 豁免，才评估开机自动恢复常开 KWS；仍以系统实际策略和用户开关为准。
-4. **崩溃与重启**：核心服务使用 `START_STICKY` + 系统重启；持久化会话快照在状态转换点落盘。重启后标记未完成动作，**不自动重放有副作用的工具调用**，通过卡片告知用户结果未知并可手动重查。语音绑定服务随绑定方重建；KWS 因进程死亡是否需要用户再次激活，按平台限制如实提示。
-5. **不做的保活**：不搞双进程互拉、隐藏通知、无限 Alarm 或绕过电池优化。厂商杀后台时优先引导白名单和前台可见通知；通过低频 WorkManager 做健康核对，不要求秒级实时。
+### 3.3 启动、崩溃与降级
 
-Linux 后续形态：`freetv-agent.service` 作为用户会话服务运行，`Restart=on-failure`、启动限速防崩溃循环；需要特权的刷机/电源动作走独立系统助手和 polkit/D-Bus，不把整个 Agent 跑成 root。具体单元在 Linux 目标启动时另立设计。
-
-### 3.3 低内存降级
-
-内存策略按 Android `ComponentCallbacks2`/`onTrimMemory`、可用内存和实际模型预算决策，不只看总内存标称：
-
-| 模式 | 触发趋势 | 行为 |
+| 场景 | Android 侧 | Linux 侧 |
 | --- | --- | --- |
-| 正常 | 内存充足，用户开启语音/本地模型 | 核心服务、可选 KWS、ASR/TTS；本地小模型仅在用户开启且预算满足时加载 |
-| 受限 | 2GB 级设备、后台压力或 `TRIM_MEMORY_RUNNING_LOW` | 不加载本地 LLM；卸载闲置 TTS/ASR 后仅保留用户开启的轻量 KWS；限制屏幕观察频率和保留快照数 |
-| 紧急 | `TRIM_MEMORY_RUNNING_CRITICAL`、系统杀进程或可用内存跌破配置阈值 | 释放截图、UI 树、模型和临时缓存；暂停 KWS，保留文本/遥控/规则快路径；卡片提示“语音暂时降级，可按语音键唤醒” |
+| 开机自启 | 用户解锁后由 `BOOT_COMPLETED` / 默认 Launcher 拉起 `FreeTvAgentService`；特权/root 场景可由 init 服务启动 | `systemd` `WantedBy=multi-user.target`（或用户会话服务） |
+| 前台可见性 | 常驻通知“FreeTV 助手运行中”，提供静音/停止入口；Android 14+ 明确声明前台服务类型（如 `specialUse`，需要麦克风时在用户前台操作后启动并声明 `microphone`） | 不需要前台通知；状态由 `systemctl status` 展示 |
+| 崩溃重启 | `START_STICKY` + 指数退避 `AlarmManager`/看门狗重启；连续崩溃进入安全模式（只开规则快路径） | `Restart=on-failure`、`WatchdogSec`、启动退避；超过阈值停在 failed 并记录审计 |
+| 低内存 | 监听 `onTrimMemory`/`ActivityManager` 内存等级；优先卸载本地 LLM、视觉、TTS、游戏辅助；保留 KWS/规则/网络 | 监听 cgroup memory 压力；停用可选模块，保留核心与远程通道 |
+| 离线 | 规则快路径 + 本地小模型（有则用）；无法处理时明确播报/展示“当前离线，无法完成” | 同左；局域网 Orca 不可达时切换 Provider 并记录降级事件 |
+| 升级 | 独立版本化包/OTA 通道；升级前检查配置兼容；失败回滚上一版本 | 包管理器 + systemd 单元重载 |
 
-- 任何时刻最多保留一份屏幕快照引用和最近一次 UI 树；工具结果落审计时只留摘要，不留位图。
-- 正在进行的语音命令不应被无声截断：能完成则完成并立即释放模型；不能完成返回 `BUSY/RESOURCE_EXHAUSTED` 并说明，不能假装成功。
-- 初始预算目标（阶段 0 实测后固化，不冒充承诺值）：2GB AVD 下核心进程不含语音/模型时 PSS ≤ 80 MiB；连续 20 轮指令 + 20 次感知不触发 OOM，内存不随轮次线性增长。
+> Android 14/15 对开机启动前台服务、麦克风/媒体投影等类型和 while-in-use 权限有额外限制（如 `specialUse`、`FOREGROUND_SERVICE_MICROPHONE`、`BOOT_COMPLETED` 限制）。阶段 0 不依赖开机自启；真机阶段必须逐机型验证，root/Device Owner 只是可选增强，不作为默认前提。参考：Android 前台服务类型与 Android 15 行为变更官方文档（https://developer.android.com/develop/background-work/services/fgs/service-types 、https://developer.android.com/about/versions/15/behavior-changes-15 ）。
 
-### 3.4 离线/在线策略
+### 3.4 四层响应快路径
 
-| 场景 | 默认行为 |
-| --- | --- |
-| 断网 | 规则快路径 + 本地 Capability 正常；本地小模型已安装则可用；需要云的复杂请求明确提示当前不支持，不排队后偷偷重放 |
-| 云 Provider 未配置或用户关闭 | 只用规则/本地能力；不把请求发往任何第三方 |
-| 云 Provider 超时/限流 | 不自动切换到另一家 Provider；可重试只读请求一次（按 provider 策略），有副作用调用不自动重试，转本地已有能力或提示失败 |
-| 本地模型不可用/内存不足 | 退回规则快路径并提示；不反复重启加载模型造成抖动 |
-| 本地媒体已缓存/本地库 | 搜索播放优先本地适配器，不因外网断开失败 |
+| 层级 | 何时用 | 示例 | 约束 |
+| --- | --- | --- | --- |
+| L0 本地规则 | 离线、低内存、高频确定性指令 | “音量调到 20”“返回”“暂停”“打开设置” | 本地意图表 + 简单槽位；不经 LLM |
+| L1 本地小模型（可选） | 局域网 Orca/云不可达且设备内存 ≥ 4GB | “把亮度调暗一点”“找上次看的纪录片” | llama.cpp 类量化小模型；只加载 Tool JSON Schema 相关子集；超时回退 L0 |
+| L2 局域网 Orca | 同 LAN 有 Linux/PC 主机，默认优先 | 多步任务、跨应用搜索、对话澄清 | 走 MCP + 本地 Policy；网络断开自动降级 |
+| L3 云端 LLM | 用户显式开启、任务本地无法处理 | 复杂规划、长上下文问答 | 仅发送最小化上下文；截图/语音/记忆默认不出设备，需单独授权 |
 
----
+Provider 接口统一为：`plan(turn, tools_subset, session_state) -> plan | tool_calls | clarification | final`，支持流式输出、取消信号、超时、工具 Schema 校验与成本/令牌预算。具体默认 Provider 待用户拍板（见 §8）。
 
-## 4. 主链路与会话语义
+## 4. 主链路与会话模型
 
-### 4.1 从输入到反馈
+### 4.1 端到端主链路
 
 ```mermaid
 sequenceDiagram
-    actor U as 用户
-    participant I as 输入 / 语音适配器
-    participant R as Agent Runtime
-    participant P as Provider（规则/本地/云）
-    participant Policy as Policy
-    participant T as Tool + Capability
-    participant F as 反馈通道
-
-    U->>I: 按键说话 / 遥控器 / 手机输入 / 可选唤醒
-    I->>R: 规范化 CommandEnvelope +  utterance
-    R->>R: 创建/恢复会话、检查打断与截止时间
-    R->>P: 当地规则快路径或最小上下文 + 可用工具
-    P-->>R: 文本或结构化 tool_call（含参数）
-    R->>R: JSON Schema 校验 → 风险/权限评估
-    alt 需要确认
-        R->>F: 显示精确动作与参数，等待确认
-        U->>F: 语音/遥控器/管理员手机确认或拒绝
-    end
-    R->>T: 执行已授权调用（带超时与取消令牌）
-    T-->>R: 结构化结果/错误/异步任务句柄
-    R->>P: 必要时把脱敏结果继续规划（最多 4 步）
-    R->>F: TTS / 桌面卡片 / 通知 / 实际动作
-    R->>R: 写摘要审计与必要记忆
+  participant U as 用户/遥控器/手机
+  participant I as Input Gateway
+  participant S as Session Orchestrator
+  participant P as Planner
+  participant R as Tool Router
+  participant Pol as Policy & Permission
+  participant C as Capability Adapter
+  participant O as 反馈(TTS/UI/动作)
+  participant M as Memory/Audit
+  U->>I: 语音/按键/文字/截屏请求
+  I->>S: normalize(event)
+  S->>S: 创建/恢复会话，加载短上下文
+  S->>P: plan(turn, tools, state)
+  P-->>S: tool_call(s) / clarify / answer
+  S->>R: dispatch(tool_call)
+  R->>Pol: authorize(tool, args, context)
+  alt 需要确认
+    Pol->>O: 展示确认卡片/播报确认项
+    U-->>S: 确认/拒绝/超时
+  end
+  Pol-->>R: allow / deny / confirm
+  R->>C: execute(args, idempotency_key)
+  C-->>R: result / error
+  R-->>S: tool_result
+  S->>P: 继续规划或生成最终答复
+  S->>O: TTS + 卡片/通知 + 设备动作
+  S->>M: 记录审计/会话摘要
 ```
-
-一次指令包含 `session_id`、`turn_id`、`request_id`、`actor`（本机遥控、本机语音、已配对管理员手机、调试会话）和截止时间。所有内部状态与日志用这些 ID 关联；音频和截图不作为普通日志载荷。
 
 ### 4.2 输入通道
 
-| 通道 | 阶段 0 状态 | 协议要点 |
-| --- | --- | --- |
-| 语音 PTT + ASR | 必做 | 按住语音键/桌面按钮录音，松开发送；单句硬上限 15 秒；静音超时；ASR 只交文字与置信度，不在 Runtime 保存原始 PCM |
-| 语音唤醒 KWS | 可选，后续启用 | 仅当用户显式开启且麦克风服务已合法启动；本地 sherpa-onnx，命中后只开启一段有限窗口送 ASR；常驻状态必须在桌面可见、可一键关闭 |
-| 遥控器文本/按键 | 必做 | 按键导航仍由桌面/系统处理；文本输入和语音键进入统一命令通道 |
-| 手机 App / Web | 必做最小入口（阶段 0 可用调试桥） | 仅已配对管理员；局域网 TLS/双向身份，配对码经本机屏幕显示且一次有效；不在公网监听 |
-| 屏幕/UI 树 | 工具触发 | `screen_observe`/`ui_action` 只在活跃会话中按需调用，默认不连续轮询；无障碍服务与截屏授权由用户显式开启 |
-| 远程镜像/调试 | 不进入阶段 0 主链路 | scrcpy 等作为管理员调试适配器，会话限时并单独审计；不得把镜像端口等同于 Agent 授权 |
-
-语音交互默认不保留录音；音频缓冲在识别结束后清零。TTS 文本作为会话输出可按普通日志短 TTL 保存，但用户可在设置中关闭历史保存。
+- **唤醒词/KWS**：优先 `sherpa-onnx` 关键词检测（低功耗 CPU 常驻模块）；未启用时用遥控器/桌面按钮/手机端触发。唤醒后开启短时 ASR，避免 24 小时上传音频。
+- **ASR**：流式识别 + 端点检测；输出文本、置信度、语言；低置信度触发复述或结构化澄清。
+- **遥控器**：方向/确认/返回/语音键/快捷键；焦点在桌面卡片时可直接确认或选择候选项。
+- **手机 App/Web**：文字/语音输入、查看会话、接收确认请求、管理权限与记忆；配对后走局域网加密通道，远程访问需 user token。
+- **截屏/UI 树感知**：`screen.observe` 工具按需触发，仅在任务需要时申请；默认返回压缩摘要（应用包名、关键文本节点），不长期保存原图。
 
 ### 4.3 会话状态机
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Idle
-    Idle --> Planning: 收到有效指令
-    Planning --> Clarifying: 缺少关键参数或歧义
-    Clarifying --> Planning: 用户补充
-    Planning --> AwaitingConfirm: 命中需确认策略
-    AwaitingConfirm --> Executing: 确认通过
-    AwaitingConfirm --> Idle: 拒绝/过期
-    Planning --> Executing: 自动允许
-    Executing --> Planning: 需要下一工具（≤4 步）
-    Executing --> Responding: 完成或失败
-    Planning --> Responding: 直接回答/不支持
-    Clarifying --> Idle: 补充超时/取消
-    Responding --> Idle: TTS/卡片完成
-    Planning --> Cancelled: 取消
-    Clarifying --> Cancelled: 取消
-    AwaitingConfirm --> Cancelled: 取消
-    Executing --> Cancelled: 取消
-    Responding --> Cancelled: 新语音打断
-    Cancelled --> Idle
+  [*] --> Idle
+  Idle --> Listening: 唤醒/按键/远程输入
+  Listening --> Transcribing: 语音结束
+  Listening --> Idle: 取消/超时
+  Transcribing --> Planning: 得到文本
+  Planning --> Clarifying: 信息不足/歧义
+  Clarifying --> Planning: 用户补充
+  Planning --> AwaitingConfirm: 需二次确认
+  AwaitingConfirm --> Executing: 授权通过
+  AwaitingConfirm --> Idle: 拒绝/超时
+  Planning --> Executing: 自动允许
+  Executing --> Responding: 工具完成/失败
+  Responding --> Idle: 输出完成
+  Planning --> Responding: 直接回答
+  Executing --> Planning: 多步继续
 ```
 
-- **单设备前台会话**：同一时刻只允许一个控制会话执行或等待确认；新的管理员请求可以取代 `Responding` 的播报，但不能在未取消前并发修改设备状态。后台提醒不是控制会话。
-- **默认时限**（集中配置、可在 AVD 调优）：会话空闲 5 分钟回收；澄清等待 30 秒；确认等待 30 秒；单轮规划+执行预算 30 秒；单工具超时取 Tool 声明，默认 10 秒；异步任务不占住会话，可查询或通知完成。
-- **多轮澄清**：缺参数时只问一个最关键问题，最多两轮澄清；仍歧义则停止并给出可操作示例，不猜账号、不猜影视版本、不猜要删除/安装的目标。
-- **打断与取消**：新触发 PTT/唤醒时先立即停 TTS，再决定取消旧任务还是开启新会话；说“取消/停下”通过取消令牌终止尚未执行的步骤。已经提交且不可取消的工具操作要如实返回“已提交/结果未知”，不能宣称撤销。不可取消操作（如关机）完成前不重复触发。
-- **确认绑定**：确认的是工具名 + 规范化参数摘要的哈希，不只是“好的”。参数在确认等待期间变化必须重新确认。
-- **幂等与重试**：只读工具可幂等重查；`device_set_volume` 这类设置绝对值可重复；`ui_action`、`media_search_play`、安装卸载、按键等不自动重试。超时后结果是未知时先观察或询问，不瞎重放。
-- **崩溃恢复**：持久化最近会话状态、待确认和运行中调用 ID；重启后恢复为只读摘要，不自动执行 `planning` 中已生成的步骤。
+- **中断**：任意阶段收到唤醒词/停止键/新输入，发出 `cancel(token)`；正在执行的不可取消工具（如安装）只停止后续步骤，并显示当前状态；可取消的播放/TTS 立即停止。
+- **多轮澄清**：Planner 输出 `clarify(question, options, timeout)`；默认 8 秒无响应转文本卡片，30 秒超时回 `Idle`；澄清状态有 TTL，过期不污染新会话。
+- **超时**：ASR 静音 2 秒结束；单工具超时按工具定义（默认 10 秒，安装/同步等长任务转异步任务）；规划总超时 15 秒（云）/8 秒（本地），超时给出可行动失败提示。
+- **并发**：同一设备默认单活跃前台会话；后台任务（同步、安装、下载）发 `task.started/progress/completed` 事件，可被状态查询工具读取；高危工具不并发执行。
 
-### 4.4 规划与快速路径
+### 4.4 反馈
 
-1. **规则快路径**：精确、高置信、可模板化的指令（例如“音量调到 20”“暂停”“打开设置”“返回主页”）在本地解析为工具调用候选。目标不明确、涉及删除/安装/联网变更或参数不全时交回澄清/策略，不走“猜一个”。规则必须经过同一个 Registry 校验和 Policy，不可绕开确认。
-2. **Provider 规划**：输入为系统约束（简短、固定、本地维护）、最近有限轮会话、必要设备状态和经过过滤的工具声明。模型每轮只返回最终文本或一个/一组结构化工具调用；Runtime 顺序执行、回填压缩结果，最多 4 次规划迭代，无自由 `while` 循环，不执行模型返回的代码/脚本/shell 文本。
-3. **工具结果二次规划**：只回填该工具声明的摘要字段，限制长度并标记为不可信数据；屏幕文字、媒体标题、日志内容都可能包含提示注入，不能改变系统指令、权限或工具清单。
-4. **工具可见性**：只把当前后端支持、已启用、当前 actor 有权限且未被隐私设置屏蔽的工具发给 Provider。确认中的工具结果不会直接把 R3 工具变成可用。
-5. **本地小模型与云端**：都实现同一 Provider 接口。阶段 0 不做本地小模型；后续本地模型只有在用户安装、设备预算满足且工具调用仍经 Runtime 校验时启用。云端 Provider 不接收工具执行凭据或完整记忆库。
+1. **TTS**：短句确认 + 结果；失败时说明原因/下一步；可由用户静音或切“仅卡片”。
+2. **桌面卡片/弹窗**：确认矩阵、搜索结果候选、媒体播放控制、安装/同步进度；由 FreeTV 桌面渲染，Agent 只发结构化 payload。
+3. **设备动作**：音量/亮度/输入源/启动应用/播放控制等直接经适配层执行。
+4. **手机端**：远程会话镜像、确认审批、通知。
 
----
+### 4.5 记忆
+
+- **短期会话记忆**：当前会话最近 N 轮（默认 20 轮/4k tokens 预算）与工具调用摘要，存本地内存，进程重启可丢失（可选落加密 SQLite 恢复未完成任务）。
+- **长期偏好记忆**：本地结构化存储（SQLite/JSON），只存明确偏好与事实（如“默认播放器是 Kodi”“常用频道 CCTV-1”“音量上限 30”），带来源、时间、置信度、过期策略；支持用户查看/编辑/删除/关闭。
+- **写入规则**：仅当用户明确表达或确认后写入；敏感信息（账号、密码、Wi-Fi 密码）不写入普通记忆，放系统凭据存储；云端 Provider 默认只收到“与当前任务相关的记忆切片”，由本地组装和脱敏。
 
 ## 5. 架构组件与模块边界
 
-### 5.1 组件职责
-
-| 组件 | 职责 | 明确不负责 |
-| --- | --- | --- |
-| Agent Runtime | 会话状态机、输入归一化、打断/取消/超时、规划循环、结果拼装、重启恢复 | 不直接调用 Android API，不存原始媒体 |
-| Tool Registry | 内置工具声明、JSON Schema 校验、版本/可用性过滤、结果规范化 | 不判断权限，不执行设备动作 |
-| Policy & Permission | actor 身份、风险确认策略、调试模式时限、参数边界、二次确认票据 | 不信任 LLM 的文字判断；不做系统级 SELinux 替代 |
-| Capability / Adapter Layer | 将工具映射到 Android/Linux/外置服务，屏蔽机型与上游差异 | 不暴露任意 Intent/shell 给上层；不自行放宽限制 |
-| Memory | 短期会话窗口、用户显式偏好、遗忘与导出 | 不做暗中画像、不让模型任意写入永久记忆 |
-| Provider | 规则路由、可选的 OpenAI 兼容云 Provider、未来本地 Provider、测试桩 | 不持有设备控制权，不绕过 Registry/Policy |
-| Voice Adapter | ASR/TTS/KWS 生命周期及 sherpa-onnx 等实现 | 不决定工具权限，不在云端默认上传音频 |
-| Observability & Audit | 结构化事件、时延、错误码、脱敏审计、健康状态 | 不记录明文密钥、截图、原始音频、完整敏感文本 |
-
-### 5.2 建议语言与代码边界
-
-**阶段 0 用 Kotlin 单 Android 工程起步**，避免过早把模块拆成仓库内多个 Gradle 工程。推荐以包边界隔离，而不是先建十个 artifact：
-
-```text
-agent-core/        # 纯 Kotlin：runtime、tools、policy、memory 契约、providers、规则路由
-agent-platform/    # Android：前台服务、Binder/IPC、Android Capability、Keystore 存储
-agent-voice/       # 可选独立进程模块：sherpa-onnx JNI 与语音生命周期
-freetv-desktop/    # 桌面 UI 与确认/通知卡片（当前仓库后续实现）
-fixtures/          # 阶段 0 模拟 B 站 App、测试音频、内容源假数据
+```mermaid
+flowchart TB
+  IG[Input Gateway] --> SO[Session Orchestrator]
+  SO --> PL[Planner / Provider Router]
+  SO --> TR[Tool Router]
+  TR --> REG[Tool Registry / MCP Hub]
+  TR --> POL[Policy & Permission]
+  TR --> CAP[Capability Adapter Layer]
+  TR --> MEM[Memory]
+  SO --> FB[Feedback Dispatcher]
+  FB --> TTS[TTS / UI Cards / Notifications]
+  POL --> AUD[Audit & Observability]
+  CAP --> AUD
+  MS[Module Supervisor] -.启停/监控.-> IG
+  MS -.启停/监控.-> PL
+  MS -.启停/监控.-> FB
+  MS -.启停/监控.-> CAP
 ```
 
-- 核心尽量不依赖 `Context` 和 UI 框架，使用可注入时钟、存储和 Capability 接口，便于 JVM 单测与 Linux 契约复用。
-- JSON 是跨组件、跨后端契约；Android 内部可用 Kotlin 数据类，外部 Provider/MCP 适配必须经过 Schema 再验证。JSON Schema 候选验证库引入前核验许可证与 Android 包体成本，不把某库写死为架构前提。
-- Linux 后端后续建议 Rust 独立守护进程（体积、启动、无 JVM 依赖、systemd/DBus 友好），复用协议文档和测试向量，不共享 Android 二进制；届时再评估是否值得抽取跨语言核心。当前不为了“统一代码”提前引入 JNI/Rust 双栈复杂度。
+| 组件 | 职责 | 边界/不做什么 | 建议语言与阶段 |
+| --- | --- | --- | --- |
+| `Input Gateway` | 汇聚 KWS/ASR/遥控器/App/Web/调试输入，标准化为 `AgentEvent`，处理去抖、VAD、打断 | 不做业务规划；不直接调设备工具 | 阶段 0：Android 壳 + 调试文本输入；ASR 软件适配器 |
+| `Session Orchestrator` | 会话状态机、队列、澄清、取消、超时、并发策略、上下文组装 | 不做权限判断；不实现具体 Provider | Rust（核心）或 Kotlin（阶段 0 Android 原型） |
+| `Planner / Provider Router` | 选择规则/Orca/本地小模型/云 Provider；生成工具调用或答复；预算控制 | 不直接执行工具；不能绕过 Policy | Provider 接口 Rust；Orca 适配用 TypeScript/配置 |
+| `Tool Registry / MCP Hub` | 工具发现、版本、Schema 校验、MCP 服务暴露/客户端接入、OpenAI tools 导出 | 不信任外部工具自报的风险等级；外部 MCP 需显式授权 | Rust + JSON Schema；阶段 0 内嵌 5–8 个工具 |
+| `Tool Router` | 参数校验、幂等键、超时、重试/错误归一、结果裁剪、并行/串行调度 | 不执行确认 UI；不记录完整敏感参数明文 | Rust |
+| `Policy & Permission` | 根据工具风险、调用者身份、模式、上下文做 allow/confirm/deny；确认票据与超时 | 不依赖模型自评安全；默认拒绝未知工具 | Rust 规则引擎；阶段 0 代码内配置 |
+| `Capability Adapter Layer` | Android/Linux 双后端统一设备能力；把领域工具映射到系统 API/Intent/MediaSession/Accessibility/D-Bus/外置服务 | 不包含对话逻辑；不暴露任意 shell | Android Kotlin 壳 + Linux Rust D-Bus/CLI；阶段 0 Android mock |
+| `Module Supervisor` | 按 Profile、内存压力、频率启动/停止/重启可选模块；健康检查与资源配额 | 不杀核心守护进程；不自动下载未授权模型 | Rust；阶段 0 可仅内存开关 mock |
+| `Memory` | 会话短期上下文、长期偏好、记忆工具、导出/删除 | 不隐式上传；不存凭据明文 | Rust + SQLite；阶段 0 内存/JSON mock |
+| `Feedback Dispatcher` | TTS、桌面卡片/弹窗、通知、手机端回执 | 不拼业务文案的最终事实；只渲染结构化事件 | Android/Kotlin + 桌面协议；阶段 0 TTS + mock 卡片 |
+| `Observability/Audit` | 结构化日志、工具审计事件、指标、脱敏、本地环形缓冲 | 默认不上传遥测；日志不含密钥/密码 | Rust tracing + 本地文件；阶段 0 JSONL 审计 |
 
----
+### 5.1 语言与工程取舍
 
-## 6. Memory、可观测性与审计
+- **推荐**：`freetv-agentd` 核心用 **Rust**（单二进制、可控内存、无 GC 抖动、便于 Android NDK 与 Linux 共用），Android 系统集成层用 **Kotlin**（前台服务、Accessibility、MediaSession、TTS 最顺），Orca 适配/插件用 **TypeScript** 跟随 Orca 生态。
+- **阶段 0 务实简化**：允许先用 Kotlin 在 AVD 中实现 `AgentService + 内嵌 MCP 网关 + mock 工具`，把协议、Schema、Policy 与验收跑通；Rust 核心在阶段 1 按模块迁移，避免一上来同时背 NDK 构建、模型下载与桌面集成风险。若团队决定直接 Rust 跨端，阶段 0 可把 Rust 守护进程跑在宿主机、通过 adb 转发控制 AVD 上的薄 Kotlin 壳。
+- **不选 Python 作为设备常驻主进程**：依赖与内存占用不适合旧手机常驻；可作为离线评测/工具脚本。
 
-### 6.1 记忆
+## 6. 安全与隐私
 
-- **短期会话**：内存中保留当前会话最近 12 轮用户/助手文本和必要槽位，超窗滚动摘要；原始 UI 树、截图、音频不进入摘要。重启可从最近检查点恢复只读上下文。
-- **长期偏好**：只存用户明确要求记住的少量事实（例如“默认音量 20”“常用应用是某播放器”“不要自动播放预告”）；首版是本地键值/结构化记录，不上向量数据库。语义检索等到有真实规模需求再加。
-- **写入与遗忘**：从语音/遥控器直接说“记住……”进入待确认预览；从网页/屏幕/媒体内容推导的持久化写入一律确认，防止提示注入长期污染。设置页可查看、逐条删除、全部清空；删除同时清理摘要和缓存。
-- **存储**：偏好与审计本地保存，密钥和 Provider Token 只放 Android Keystore；偏好数据使用应用私有存储和系统文件加密。备份默认不带 Provider 凭据。
+### 6.1 信任边界
 
-### 6.2 事件与审计
-
-每条链路至少记录脱敏事件：`request_received` → `route_selected` → `tool_proposed` → `policy_decision` → `confirmation_resolved` → `tool_started` → `tool_finished` → `response_emitted`，字段含 ID、时间、工具名/版本、参数摘要哈希、风险级别、actor 类型、耗时、结果码、是否异步和取消原因。
-
-- 原始参数仅在工具声明允许的字段中保存短 TTL 的必要摘要；密钥、密码、Wi-Fi 口令、文本输入内容、截图和原始音频禁止落审计。
-- 默认保留 7 天，可配置；用户可导出诊断包（自动脱敏）或清空。审计失败不能默默放过高风险调用；至少写入系统日志降级并阻止未确认的 R3。
-- 指标：命令各阶段时延、工具成功率/超时率、确认通过率、降级次数、Provider 错误率、核心/语音 PSS、重启次数。阶段 0 打印到调试面板和结构化日志，不接远程遥测。
-
----
-
-## 7. 安全与隐私
-
-详细风险分级、确认矩阵和工具白名单见 [tools.md](tools.md)，这里只列 Runtime 必须坚持的边界：
-
-1. **身份与授权分离**：请求来自哪个通道不等于获得全部权限。语音/遥控器是家庭成员可见通道，只给日常控制；安装、卸载、调试、系统设置等高风险动作要求已配对管理员手机或物理端显式确认。调试模式需管理员开启、带过期时间、界面上有可见标识。
-2. **模型不可信**：Provider、外部 MCP 服务、屏幕文字、媒体元数据都是不可信输入。工具调用必须重新做 Schema、权限、参数范围和确认校验；模型给出的“已授权”文字无效。
-3. **确认可解释**：确认卡片由 Runtime 根据结构化参数生成，不用 LLM 自由总结替代；展示目标包名/应用名、搜索词、设置项和变更前值（如可用）。
-4. **数据最小出设备**：云 Provider 默认关闭；首次开启需明确告知发送内容。发送给云端的上下文只包含当轮指令、必要会话摘要和经确认的偏好；屏幕、UI 树、截图、原始音频、完整日志默认禁止上传，需要单次显式动作或用户永久选择（可随时关闭）。Provider 地址、模型名和密钥由用户配置，不允许通过工具或对话改写。
-5. **shell 与调试不外泄**：Agent 没有“执行任意命令”的通用工具。调试能力是预定义动作白名单，不带自由 shell 字符串；scrcpy 远程会话限时、仅管理员、可见提示并断开后回收端口。完整边界见工具文档。
-6. **开源许可一致**：Apache-2.0/MIT 组件可直接适配集成；GPL/AGPL 项目通过独立应用/进程、Intent/网络/API 适配，不链接进核心；不确定许可证的 SDK 暂不引入。具体映射见 [tools.md](tools.md)。
-
----
-
-## 8. 阶段 0 最小验证闭环
-
-目标是在 Android AVD（优先 API 35，关闭网络）上证明“同一套 Runtime + 工具权限层”能把一句话变成桌面和模拟器上的真实动作，而不是先追求真机常驻或云模型效果。
-
-### 8.1 实现范围与替身
-
-| 部分 | 阶段 0 做法 |
-| --- | --- |
-| Agent Runtime / Registry / Policy / Memory | 真实实现：状态机、Schema 校验、确认票据、取消/超时、审计摘要、内存会话与本地偏好 |
-| 规则快路径 | 真实实现少量中文高频命令，例如音量、打开应用、暂停、媒体搜索播放 |
-| Provider | 真实 OpenAI-compatible 工具调用适配器，但只连本机测试桩；另有仅调试可用的脚本 Provider，按固定请求返回合法工具调用。无真实云 Key、无本地 LLM |
-| 语音 | sherpa-onnx 本地 ASR/TTS；集成测试用固定中文 WAV 走真实 ASR，手动在有宿主音频的 AVD 上测麦克风；KWS 不在阶段 0 验收 |
-| 设备与交互工具 | 真实 Android 软件实现：`app_launch`、`screen_observe`（UI 树，截图明确不支持）、`ui_action`、`device_set_volume`、`ui_notify`、`tts_speak` |
-| 媒体 | 内置“模拟 B 站”Fixture App 与 `MockMediaProvider`，离线展示搜索词；不抓取真实站点、不装第三方内容应用 |
-| 设置 | `settings_set` 使用内存假实现记录 Wi-Fi/蓝牙目标状态，专门验证确认、拒绝和参数绑定；不改变 AVD 真实网络 |
-| 感知截图 | `screen_observe` 的截图分支返回 `UNSUPPORTED`，阶段 0 只验证 UI 树和快照生命周期边界 |
-| 远程手机入口 | 通过桌面调试输入 + 本地 Binder/loopback 调试桥验证通道；局域网 TLS 配对留到真机阶段 |
-| Linux 后端 | 仅保留 Capability 接口与契约测试桩，不实现业务 |
-
-### 8.2 最小链路与验收标准
-
-主链路：`固定中文 WAV / 桌面按语音键 → sherpa-onnx ASR → Runtime → 调试脚本 Provider 返回 tool_call → Schema/Policy → 媒体工具 → 启动模拟 B 站并显示“流浪地球”搜索结果 → screen_observe 核对 → ui_notify 卡片 + sherpa-onnx TTS 播报`。同时跑一遍规则快路径，确认不依赖 Provider 也能离线控制。
-
-必须通过：
-
-1. **离线完整闭环**：AVD 关闭网络和移动数据后，用真实 ASR 处理固定 WAV，经上述脚本 Provider 的 function calling 路径完成任务；模拟 B 站界面实际出现搜索词，桌面出现结果卡片，TTS 产生实际音频并可听（CI 无声环境校验 PCM/文本与事件链）。固定 WAV 识别文本允许与期望有标点差异，但工具参数必须是明确的“流浪地球”，不能靠硬编码跳过 ASR 或直接改 UI。
-2. **Provider 契约与防越权**：本地 HTTP 测试桩模拟 OpenAI-compatible 工具调用，覆盖合法调用、未知工具、非法 JSON Schema、禁用工具和超时；非法调用无设备副作用且产生 `policy_denied`/`invalid_argument` 审计。真实云 Provider 不在阶段 0 验收范围。
-3. **确认与取消**：对 `settings_set` 的 R2 调用，拒绝、30 秒过期和确认后参数被篡改三种情况都不能执行；确认后只改变假设置值。TTS 播报时新语音触发立即停播；执行中取消不再启动后续工具，并正确标记不可取消动作。
-4. **降级与重启**：强制杀掉核心进程后服务能按系统机制重启，未完成的写入类调用不自动重放，桌面显示会话中断提示；模拟开机广播后核心启动但麦克风保持“待激活”，用户可见交互后才启动语音；工具超时后不自动重试有副作用动作。
-5. **资源基线**：2GB 内存 AVD 连续 20 轮“文本/固定 WAV → 工具 → 反馈”和 20 次 `screen_observe` 无 OOM；屏幕快照引用和审计体积不随轮次线性增长；记录核心进程 PSS。初始目标为核心不含语音进程 PSS ≤ 80 MiB、文字指令到首条可见反馈 ≤ 1 秒、有效语音结束到 TTS 开始 ≤ 6 秒；首轮实测后把基线写回工单，未达标需说明预算来源。
-
-### 8.3 可直接拆分的阶段 0 工作
-
-- **运行时与契约**：定义 `CommandEnvelope`、`ToolSpec`、`ToolResult`、错误码和持久化快照；实现状态机、取消/超时、审计摘要和会话恢复。
-- **工具注册与策略**：实现工具清单加载/Schema 校验、风险确认票据、参数摘要绑定、debug/actor 权限和 8 个最小工具的 Registry 声明。
-- **Provider 与规则**：实现规则快路径、调试脚本 Provider、OpenAI-compatible 适配器；搭建本地测试桩与异常用例。
-- **Android 壳与生命周期**：`specialUse` 核心前台服务、启动/重启恢复、Keystore 配置存储、本机桌面桥、调试 loopback 入口。
-- **Android 工具适配器**：`app_launch`、`screen_observe`/`ui_action` 无障碍服务、真实音量、桌面卡片/通知、模拟设置后端。
-- **模拟内容与语音**：模拟 B 站 Fixture、`MockMediaProvider`、固定中文 WAV 与 sherpa-onnx ASR/TTS 适配、音频产物校验。
-- **验收与基线**：AVD 脚本化部署、事件链断言、断网/杀进程/低内存测试，产出一页实测报告和修订后的资源基线。
-
-评审后若按草案继续，先实现“运行时与契约 + 工具注册 + 模拟 Fixture + Android 核心壳”这条主干，再接语音和真实适配器；不先做 Linux 后端、本地 LLM 或远程公网服务。
-
----
-
-## 9. 评审待拍板问题
-
-以下问题不阻塞本轮设计评审；未回复前，实现按表中推荐默认值推进，但不会把草案写成全局决策。
-
-| 问题 | 推荐默认 | 需要用户确认的影响 |
+| 边界 | 默认 | 开启条件 |
 | --- | --- | --- |
-| 默认云 LLM 策略 | 出厂关闭，本地规则可用；用户自备 OpenAI 兼容端点和 Key 后才启用 | 是否要求开箱即连某个指定云服务，以及费用/隐私口径 |
-| 常开语音唤醒 | 阶段 0 只做按键说话；后续提供“用户显式开启的本地唤醒词”，特权常开作为 A1 增强 | 是否把“开机无需再按键即可唤醒”列为阶段 0 必达；普通 Android 应用无法无条件保证 |
-| 是否阶段 0 接 MCP | 不接；先以内部 Tool 契约为事实源，保留适配层，后续按真实外部工具需求接入 | 若已有必须立即复用的 MCP 工具，需要确定优先级与信任边界 |
-| 首个真实媒体后端 | 阶段 0 固定使用模拟 B 站 Fixture；真实端先选“已安装 B 站客户端的受控启动/搜索”，不做内容抓取和登录绕过 | 影响后续接入顺序、测试环境和合规边界 |
+| 设备本地 | 可信执行域；工具必须经本地 Policy | 始终 |
+| 局域网（手机 App / Orca / Web） | 需配对 token，TLS/局域网加密，按来源限权 | 用户配对后 |
+| 云端 LLM | 仅出站 HTTPS；只发送最小上下文 | 用户显式启用 Provider 并可查看数据范围 |
+| 外部 MCP 服务 | 默认不启用；启用后按工具白名单、只读优先 | 管理员在设置中逐个授权 |
+| 调试/刷机通道 | 默认关闭；shell/scrcpy/日志仅白名单 | 本地调试模式 + 管理员确认，自动过期 |
 
-## 10. 参考资料
+### 6.2 权限分级与确认矩阵
 
-- 仓库内：[技术路线](../research/technical-routes.md)、[开源项目调研](../research/open-source-landscape.md)、[上游台账](../../ledger/upstreams.md)
-- Android 前台服务与后台启动限制：[Foreground services](https://developer.android.com/develop/background-work/services/fgs)、[Restrictions on starting foreground services from the background](https://developer.android.com/develop/background-work/services/fgs/restrictions-bg-start)、[Android 15 behavior changes](https://developer.android.com/about/versions/15/behavior-changes-15)
-- sherpa-onnx 关键词唤醒：[Keyword Spotting](https://k2-fsa.github.io/sherpa/onnx/kws/index.html)、[sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
-- MCP 工具规范与许可过渡：[Tools 2025-11-25](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)、[kotlin-sdk](https://github.com/modelcontextprotocol/kotlin-sdk)
-- 本地推理候选：[llama.cpp](https://github.com/ggml-org/llama.cpp)（阶段 0 不引入）
+详见 [`tools.md`](./tools.md) §4。运行时要落实：
+
+- 每条工具调用带 `caller`（语音/遥控器/手机管理员/Orca/调试）、`session_id`、`risk`、`args_hash`；Policy 不只看工具名，还看参数（例如音量 95 与 20、安装来源不同风险）。
+- 高危操作必须二次确认；默认确认在**手机端管理员**或带随机码的 TV 弹窗上完成。语音“确认”只适用于中风险且无歧义场景；R3 不能仅凭一句语音放行（防电视里广告/他人声音误触）。
+- 确认票据一次性、绑定 `session_id + tool + args_hash`，60 秒过期；参数变更需重新确认。
+
+### 6.3 数据出设备边界
+
+- 默认**本地优先**：原始音频、截图、完整 UI 树、完整记忆、设备标识不出设备。
+- 需云端规划时，只发送：规范化文本、可用工具名/摘要、必要且脱敏的会话片段；截图需用户单次确认或开启“允许视觉上云”并清晰标识。
+- 云端 Provider 返回后仍在本地做 Schema/Policy 校验与确认。
+- 日志审计本地环形保存（默认 7 天/容量上限），字段脱敏；用户可一键导出/清除。
+
+### 6.4 shell 与调试限制
+
+- 不提供 `shell.exec(command: string)` 这类任意命令工具给 Agent/LLM。
+- 仅调试模式下提供有限白名单工具，如 `debug.logs.tail`、`debug.scrcpy.session`（限时、需确认、仅管理员）、`debug.cmd.run_allowlisted`（固定命令 ID，不接受任意参数拼接）；禁止 root/sudo/刷写分区/卸载系统应用。
+- 刷机、fastboot、Root、安装第三方系统镜像属于外置桌面工具，不由常驻 Bot 执行；Bot 最多提供文档引导与状态查询。
+
+### 6.5 审计与可观测
+
+审计事件至少包含：`timestamp, trace_id, session_id, actor, tool, version, risk, args_redacted, decision, confirm_id, result_status, latency_ms, backend`。可选指标：意图命中率、工具成功率、确认拒绝率、降级次数、各模块 RSS、云端 token/费用。
+
+## 7. 模块按需启停（低内存与主动检测）
+
+`Module Supervisor` 启动时执行设备画像：`total_mem / avail_mem / low_ram / abi / 是否有麦克风 / 是否接电视 / 是否 root / 网络 / 温控`，生成 Profile 与模块计划：
+
+| 模块 | 默认状态（2–4GB） | 默认状态（6–8GB） | 触发加载 | 空闲卸载 |
+| --- | --- | --- | --- | --- |
+| 核心守护 + 规则 + MCP 网关 | 常驻 | 常驻 | 开机 | 不卸载 |
+| KWS | 按用户开关/常驻轻量 | 常驻 | 语音唤醒开启 | 关闭语音后卸载 |
+| ASR/TTS 本地模型 | 常驻权重（卸载 5 分钟） | 常驻 | 语音会话 | 空闲 5–10 分钟或内存告警 |
+| 视觉/UI 树分析 | 按需子进程 | 按需 | `screen.observe` | 任务结束立即释放 |
+| 本地小模型 | 默认不启用 | 可选常驻 | 离线复杂任务且用户开启 | 空闲 10 分钟/内存告警 |
+| 游戏辅助/模拟器前端 | 默认停用 | 默认停用 | 进入游戏模式/手动启动 | 退出游戏模式 |
+| 媒体源索引/同步 | 定时/按需 | 定时/按需 | 打开媒体页或同步任务 | 任务结束 |
+| 语音输出/醒目的 TTS | 按需 | 按需 | 回复 | 可以系统 TTS，省内存 |
+
+- 检测到低内存/热节流时自动降级：先停本地 LLM/视觉 → 停本地 ASR/TTS 改远程/系统 TTS → 只保核心+规则，并在 UI 明确提示“已进入省内存模式”。
+- 模块通过统一接口 `start/stop/health/metrics` 管理；模型文件版本、校验和、下载来源需审计，禁止自动拉取未批准模型。
+
+## 8. 阶段 0 最小验证闭环（Android 模拟器 AVD/QEMU）
+
+### 8.1 目标链路
+
+在 Android TV AVD（API 33+ 优先，若无 TV 镜像则用手机 AVD + FreeTV mock 桌面）上验证：
+
+> 用户说/输入「打开 B 站搜〈某电影〉」→（离线/软件 ASR 或调试文本注入）→ Orca Runtime（或脚本化 Planner）生成工具调用 → Android 设备 MCP 网关（Policy）→ `app.launch` + `media.search_play`（mock B 站）→ 桌面/模拟器可见搜索动作 → TTS 播报「已打开 B 站并搜索〈某电影〉」→ 审计日志落盘。
+
+**关键点**：规划可在宿主机 Orca，但工具执行与 Policy 在 AVD 内；即使 Planner 换成脚本或云模型，链路和审计不变。
+
+### 8.2 组件实现策略
+
+| 组件 | 阶段 0 实现 | 说明 |
+| --- | --- | --- |
+| Android 壳 | Kotlin 前台服务 + 简单调试 Activity | `adb` 安装；不要求开机自启/root |
+| `freetv-agentd` | 先做 AVD 内 Kotlin `AgentGatewayService`；暴露 localhost HTTP MCP（通过 `adb forward` 给宿主 Orca） | 协议与 Policy 先跑通；Rust 核心阶段 1 替换 |
+| 输入 ASR | 基线：`sherpa-onnx` 在宿主机跑固定 16k 中文测试 wav；同时支持调试文本输入 | 不依赖 Google 在线语音；KWS 用按钮/调试事件 mock |
+| Planner | 默认接宿主 Orca（本地/已配置 LLM）；CI 用 `scripted` Planner 断言相同工具序列 | 真实 LLM 非确定性不进硬门禁 |
+| 工具 | 最小集：`app.launch`、`media.search_play`、`device.set_volume`、`screen.observe`、`ui.notify`（mock/真实混合，见 tools.md） | 5 个工具全部有 Schema/Policy/审计 |
+| 媒体/App | mock B 站 Activity 接收 `Intent` 并显示“搜索：某电影”；`app.launch` 可真启动 mock App | 不装真实 B 站、不依赖账号/网络 |
+| 屏幕感知 | `screen.observe` 返回 Accessibility 节点摘要（mock 页面含“搜索：某电影”） | 用于验证结果反馈，不保存截图 |
+| TTS | Android `TextToSpeech` 或宿主机 `say` 适配器；不可用时 `TTS:...` 事件写日志 | 验收检查事件与可听输出至少一条 |
+| 记忆 | 内存会话 + JSON 文件偏好（如默认播放器） | 不接真实账号数据 |
+| 审计 | 本地 JSONL 输出每条事件 | 验收检查字段完整、参数脱敏 |
+
+### 8.3 验收标准
+
+1. **主链路**：执行一条固定命令，事件序列包含 `input.received → session.created → planner.tool_calls → policy.allow → tool.result(ok) → feedback.tts`，总耗时（不含首次模型加载）目标 P95 ≤ 8 秒（脚本化 Planner ≤ 2 秒）。
+2. **设备动作**：AVD 中 mock B 站页面可见“正在搜索：某电影”，且 `media.search_play` 返回 `status=ok`、`window=org.freetv.mockbili`。
+3. **策略**：将 `device.set_volume` 设为 95 或调用 `settings.set` 高风险参数时，必须触发确认流程；未确认时设备状态不变且有 `policy.confirm_required` 审计。
+4. **取消/超时**：执行中按“停止”或发送取消事件，后续工具不再执行，会话回 `Idle`，审计记录 `cancelled`。
+5. **离线/降级**：关闭 Orca 后，规则命令“音量调到 20”仍能在本地执行并 TTS/日志反馈；复杂命令返回明确离线提示。
+6. **审计**：JSONL 至少记录 `trace_id/session_id/actor/tool/risk/decision/result/latency_ms`；不含 token、密钥或完整截图。
+7. **可复跑**：一条脚本完成 AVD 安装、`adb forward`、Fake ASR/Planner 注入、断言日志与 UI 节点；可在无网络环境跑通脚本化 Planner 路径。
+
+### 8.4 阶段 0 不做
+
+真机开机自启与权限适配、本地 LLM 常驻、真实 B 站/账号登录、真实 shell/scrcpy 控制、刷机功能、完整游戏前端、长期记忆云同步、多设备并发。
+
+## 9. 里程碑与任务拆分建议
+
+| 阶段 | 交付 | 验收锚点 |
+| --- | --- | --- |
+| 0（当前设计后） | AVD 最小闭环 | 本文 §8.3 七项 |
+| 1 | Rust 核心守护进程 + Android/Linux 适配层雏形 + Orca MCP 接入 | 同一工具在 AVD 与 Linux 容器/主机走同一 Schema；模块可启停 |
+| 2 | 语音全链路（KWS/ASR/TTS）+ 手机配对 + 确认 UI | 离线唤醒/识别/播报；管理员手机端确认 R2 操作 |
+| 3 | 媒体/IP TV/同步源/感知工具扩展 + 游戏模式 profile | 真机 4GB 设备运行 24h 内存与恢复测试 |
+| 4 | 可选云 Provider、外部 MCP 隔离、发布与合规清单 | 许可证清单、隐私开关、审计导出 |
+
+## 10. 开源与实现参考
+
+| 项目 | 可借鉴点 | 许可/注意 |
+| --- | --- | --- |
+| Orca Runtime（本地安装，核对 `orca serve --help` 与 `orca skills get orca-cli --reference references/bots.md`） | headless serve、Bot 会话/记忆、MCP 连接器、移动配对、自动化 | 作为可选控制面复用，需评估资源占用与版本接口稳定性；不假设它可嵌入 Android 旧手机 |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | 离线 KWS/ASR/TTS，Android/Linux 双端 | 模型许可单独核对；阶段 0 可选宿主机 ASR |
+| [MCP](https://modelcontextprotocol.io/) / [specification](https://github.com/modelcontextprotocol/modelcontextprotocol) | 工具发现、JSON Schema、stdio/Streamable HTTP 传输 | 规范本身不是权限模型；保留内部风险元数据 |
+| [Home Assistant](https://github.com/home-assistant/core) / [Wyoming](https://github.com/rhasspy/wyoming) | Assist pipeline、本地/远程 STT/TTS 分层、卫星设备协议 | HA 2024.12 起 Apache-2.0；Wyoming MIT 无认证，仅可信内网 |
+| [OpenVoiceOS](https://github.com/OpenVoiceOS/ovos-core) | skill/intent pipeline、messagebus 与技能隔离 | Apache-2.0；可借鉴意图路由，不直接引入其重型运行时 |
+| [scrcpy](https://github.com/Genymobile/scrcpy) / [ya-webadb](https://github.com/yume-chan/ya-webadb) / androidtvremote2 | 远程镜像、ADB 配对、Android TV 遥控协议 | scrcpy/ya-webadb 等 AGPL 组件保持独立进程/工具边界 |
+| [LtvLauncher](https://github.com/leanbitlab-org/LtvLauncher) / [phonebox](https://github.com/ersinkoc/phonebox) | TV 桌面与旧手机改副屏/遥控交互参考 | LtvLauncher GPL-3.0 外置；phonebox MIT |
+| [TVBox/FongMi](https://github.com/FongMi/TV)、[Jellyfin](https://github.com/jellyfin/jellyfin)、[Kodi](https://github.com/xbmc/xbmc) | 媒体聚合/自托管媒体库/播放器适配 | 各自许可与第三方源合规需单独评估；不内嵌抓取逻辑 |
+| [EmuELEC](https://github.com/EmuELEC/EmuELEC)、[Batocera](https://github.com/batocera-linux/batocera.linux)、[Lakka](https://github.com/libretro/Lakka-LibreELEC)、[RetroArch](https://github.com/libretro/RetroArch) | 游戏 profile、复古模拟前端与手柄生态 | 多组件混合/GPL 系许可，进程级外置；recalbox 等自有许可不直接复用 |
+
+## 11. 待用户拍板的关键问题
+
+1. **默认规划 Provider**：A) 局域网/本机 Orca 优先，云端需手动开启（推荐）；B) 默认云 LLM 直连，Orca 可选；C) 纯离线本地小模型优先。决定阶段 1 的默认安装包与隐私说明。
+2. **Orca 边界**：是否接受“Linux 盒子内置 Orca 控制面、Android 旧手机只跑轻量守护进程并连 Orca”？还是要求旧手机断开宿主机也能完成多步对话（需要本地小模型与更高内存门槛）？
+3. **语音唤醒方案**：默认常驻 `sherpa-onnx` KWS，还是默认按键/遥控器唤醒、语音开关按需启用？影响耗电、常驻内存与开机自启复杂度。
+4. **外部 MCP 接入策略**：阶段 1 是否就允许用户挂第三方 MCP？建议先只读白名单 + 管理员逐项授权；还是阶段 0–2 完全内置工具、不开外部 MCP。
+5. **管理员确认通道**：高危操作默认必须手机端管理员确认，还是接受 TV 端随机码 + 遥控器确认（无手机也能用）？影响离线家庭场景。
+6. **游戏模式优先级**：阶段 2 是否纳入游戏 profile（旧手机掌机/主机），还是先聚焦电视媒体与设备控制，游戏留到后续独立工单？
