@@ -2,6 +2,13 @@
 
 按时间倒序记录全局决策与流程变更。
 
+## 2026-12-21 开源复用与上游跟随策略
+
+- **决定**：开源项目检索以 GitHub 为主（`gh search repos` / `gh api` 核验 stars、license、活跃度、archived），网页搜索补充；复用策略为核心能力优先选 Apache-2.0 / MIT / BSD 项目并直接集成，GPL/AGPL 以独立进程或外置工具集成，无 license/闭源仅参考交互不复制代码；采用适配层隔离上游 API，并建立 `ledger/upstreams.md` 台账 + 每周巡检上游 Releases/commits + 每季度重跑调研。
+- **理由**：降低合规与升级牵连风险，满足「持续跟随上游更新并适配」的要求。
+- **否决方案**：直接耦合上游代码到业务层（许可不可控、升级成本高）；只做一次性调研不建跟踪台账（无法持续跟随）。
+- **调研产物**：`docs/research/open-source-landscape.md`；工单 `ledger/tickets/open-source-landscape.md`。
+
 ## 2026-12-21 初期开发先用 QEMU 模拟器
 
 - **决定**：初期开发阶段先用 QEMU 模拟器（虚拟 Android 设备）做开发与验证，不依赖真机；抽象层的软件实现优先面向 QEMU 落地。

@@ -27,6 +27,8 @@ flowchart TD
 
 - 项目目标与范围：[`docs/goals.md`](docs/goals.md)
 - 研发工作流程：[`docs/workflow.md`](docs/workflow.md)
+- 开源项目调研与上游跟随策略：[`docs/research/open-source-landscape.md`](docs/research/open-source-landscape.md)
+- 上游项目台账：[`ledger/upstreams.md`](ledger/upstreams.md)
 - 工单与决策台账：[`ledger/`](ledger/)
 
 ## 状态
