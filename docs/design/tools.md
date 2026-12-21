@@ -217,17 +217,21 @@
 | `reminder.list` | 列出提醒 | 无 / 列表 | R0 | native | native | — |
 | `reminder.cancel` | 取消提醒 | `reminder_id` / 结果 | R1 | native | native | — |
 
-### 3.11 游戏系统模式（可选 profile，进程外置）
+### 3.11 游戏系统（一等能力，Game Host 进程外置）
+
+游戏库入口、会话协议与工具契约属于 FreeTV 基础能力；无游戏会话时停止 Host 释放资源。完整系统设计见 [`gaming.md`](./gaming.md)。
 
 | Tool | 能力 | 输入 / 输出要点 | 风险 | Android | Linux | 备注 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `game.mode.enter` | 进入游戏模式（启动前端/调整性能与按键映射） | `frontend`、`device_profile` / 会话状态 | R2 | adapter | adapter | 确认后停用非必要模块省内存；GPL 前端独立进程 |
-| `game.mode.exit` | 退出游戏模式并恢复电视模块 | 无 / 状态 | R1 | adapter | adapter | 保存进度提示；恢复桌面/媒体模块 |
-| `game.list` | 列出已扫描游戏 | `system`、`keyword` / 游戏列表 | R0 | adapter | adapter | 元数据来自前端/本地列表 |
-| `game.launch` | 启动游戏 | `game_id`、`frontend`、可选 `core` / 会话状态 | R1 | adapter | adapter | 低内存时先卸载大模块；不自动下载核心 |
-| `game.library.scan` | 扫描游戏目录/元数据 | `roots`、`systems` / 异步任务 | R1 | adapter | adapter | 长任务异步；不扫非授权目录 |
-| `game.save.delete` | 删除游戏存档/即时存档 | `game_id`、`slot` / 结果 | R3 | adapter | adapter | 管理员强确认；先提示备份路径 |
-| `game.input_map` | 切换手柄/触屏按键映射 | `profile` / 当前映射 | R1 | adapter | adapter | 游戏模式内可用；不影响系统全局输入 |
+| `game.library.list` | 列出已导入游戏与最近游玩 | `system`、`keyword` / 脱敏游戏列表 | R0 | native | native | 不向云 Provider 返回绝对路径 |
+| `game.library.scan` | 扫描授权目录并增量更新 | `roots`、`systems` / 异步任务 | R1→R2 | adapter | adapter | 仅授权根；大目录确认，游戏中暂停 |
+| `game.launch` | 启动游戏或继续最近会话 | `game_id`、可选 `core` / 会话状态 | R1 | adapter | adapter | 校验核心/授权/资源；不自动下载核心 |
+| `game.session.control` | 暂停、恢复、保存、停止 | `session_id`、`action` / 会话状态 | R1→R2 | adapter | adapter | `stop` 默认先保存；丢弃进度需 R2 |
+| `game.save.manage` | 列出、导出、删除存档 | `game_id`、`slot`、`action` / 结果 | R0/R1/R3 | adapter | adapter | 删除需管理员强确认，禁止通配符 |
+| `game.controller.status` | 查询手柄、映射与玩家槽位 | 无 / 手柄状态 | R0 | native | adapter | 不开放原始输入设备节点 |
+| `game.controller.map` | 修改手柄/触屏按键映射 | `controller_id`、`profile` / 当前映射 | R1 | adapter | adapter | 用户在场向导；不影响其他会话 |
+| `game.core.list` | 查看核心与兼容性 | `system` / 核心清单 | R0 | adapter | adapter | 只读签名清单 |
+| `game.core.install` | 安装受信核心包 | `package_ref` / 任务与版本 | R3 | adapter | adapter | 管理员强确认、签名与回滚；阶段 0 禁用 |
 
 ## 4. 权限模型与确认矩阵
 
@@ -237,7 +241,7 @@
 | --- | --- | --- | --- |
 | `R0` | 只读、无敏感数据、可公开 | 自动 | 查状态、搜索媒体、列应用、日志摘要（脱敏） |
 | `R1` | 低风险、可逆、影响当前播放或展示 | 自动 | 启动已安装应用、调低音量/亮度、播放控制、通知、提醒、写普通偏好 |
-| `R2` | 中风险、改变设备设置或外部状态、可恢复但会打扰 | 需确认（TV 卡片/遥控器或手机端，按配置） | 改 Wi-Fi/蓝牙/网络、停止应用、投屏、截图、删记忆、添加源、进入游戏模式 |
+| `R2` | 中风险、改变设备设置或外部状态、可恢复但会打扰 | 需确认（TV 卡片/遥控器或手机端，按配置） | 改 Wi-Fi/蓝牙/网络、停止应用、投屏、截图、删记忆、添加源、扫描大型游戏目录、丢弃未保存进度 |
 | `R3` | 高风险、安装/卸载/调试/镜像/更新应用/删存档/改默认桌面 | 管理员强确认（默认手机端管理员；或 TV 随机码+遥控器） | 卸载、安装、应用更新、source 添加/应用更新、debug shell/scrcpy、恢复默认、删存档 |
 | `R4` | 灾难性/越权/凭据/任意系统写入 | 禁止 Agent，仅外置工具人工执行 | 任意 shell、root、刷机、恢复出厂、读密码、关闭安全策略、支付 |
 
@@ -259,7 +263,7 @@
 | 调试 | — | 日志查看/导出 | allowlisted 命令、scrcpy 会话、ADB 配对 | 任意 shell、root、sudo、关闭 SELinux/防火墙 |
 | 感知 | 当前应用、UI 树文本摘要（不含截图外传） | 截屏、截图/UI 树出设备 | 长时间屏幕镜像/录屏 | 后台上传原始屏幕流 |
 | 记忆/提醒 | 查偏好、设提醒、改普通偏好 | 删除记忆/全部记忆、导出记忆 | — | 写凭据/密码进记忆、静默上传记忆 |
-| 游戏 | 列游戏、启动/退出、切按键映射 | 进入游戏模式、扫描大目录 | 删存档、安装核心/改前端来源 | 自动下载未知来源 ROM/核心、删系统数据 |
+| 游戏 | 列游戏、启动/暂停/保存/退出、切按键映射 | 扫描大目录、丢弃未保存进度 | 删存档、安装核心/改前端来源 | 自动下载未知来源 ROM/核心、删系统数据 |
 | 外部 MCP | 管理员预先授权的只读工具 | 管理员逐工具放宽到 R2 | 外部工具触达设备写能力或任何 shell | 未授权服务器/MCP 自报低风险绕过 |
 
 ### 4.3 外部 MCP 的权限模型
@@ -608,7 +612,7 @@
 {
   "name": "game.launch",
   "version": "1.0.0",
-  "description": "在游戏模式或外置游戏前端中启动指定游戏；不负责安装核心或下载 ROM。",
+  "description": "在 FreeTV 游戏会话或外置游戏前端中启动指定游戏；不负责安装核心或下载 ROM。",
   "risk": "R1",
   "permissions": ["game.launch"],
   "confirm": "auto",
@@ -661,7 +665,7 @@
 | Kodi | JSON-RPC adapter：搜索、播放控制、输入源/应用启动 | `media.search`、`media.playback_control`、`app.launch` | 仅局域网访问，认证凭据安全存储 |
 | Waydroid | Linux 后端运行 Android 容器时的桥接：启动/控制 Android 应用，或通过其网络端口连到容器内 `freetv-agentd` | `app.list`、`app.launch`、`device.send_key` | 保持独立容器/进程；Android 内权限与宿主权限分别授权 |
 | Obtainium 类同步源 | 源配置/检查/更新 adapter：解析发布源、下载校验、调用系统安装器；异步任务 | `source.*`、`app.install` | 来源白名单、HTTPS/哈希/签名校验；不静默更新 |
-| EmuELEC / Batocera / Lakka + RetroArch / EmulationStation | 游戏模式独立前端/进程；adapter 通过命令行/HTTP/前端 API 查询游戏列表、启动、退出、切映射 | `game.mode.enter/exit`、`game.list`、`game.launch` | GPL/混合许可外置隔离；recalbox 非标准许可不复用 |
+| EmuELEC / Batocera / Lakka + RetroArch / EmulationStation / Pegasus | 游戏作为一等能力，由独立 Game Host/前端进程承载；adapter 经命令行、本地 IPC/前端 API 查询库、控制会话和手柄映射，详见 [`gaming.md`](./gaming.md) | `game.library.*`、`game.launch`、`game.session.control`、`game.controller.*` | 组件逐项核 License；GPL/混合许可外置隔离，Recalbox 原创代码不复用 |
 | Orca Runtime | 通过 MCP 作为工具宿主/Planner 接入；`freetv-device-mcp` 暴露 Registry 允许的工具 | 全部内置/白名单工具 | 外部调用仍经 Policy；不因调用方是 Orca 跳过确认 |
 
 ## 7. 阶段 0 Tool 最小集与验收
@@ -693,4 +697,4 @@
 3. **应用安装与同步更新风险级别**：`app.install` 从已批准源安装设为 R2（TV 确认）还是 R3（管理员确认）？`source.refresh(apply_updates)` 建议 R3。
 4. **调试能力是否进入常驻工具集**：`debug.cmd.run_allowlisted` / `debug.scrcpy.session` 是否只允许独立调试 APK/桌面工具，常驻 Bot 默认完全不注册（更安全），还是调试模式下动态注册？
 5. **外部 MCP 时间表**：阶段 1 即支持只读外部 MCP，还是阶段 2 后再开？是否允许外部 MCP 触发 R2 写工具（建议永不允许 R3+）？
-6. **游戏模式工具优先级**：阶段 2 是否先做 `game.mode.enter/exit` + `game.launch` + `game.list`，存档删除/手柄映射后置？
+6. **游戏首个设备与核心范围**：游戏已是确定的一等能力；阶段 0 固定 `game.launch` + `game.session.control` + `game.library.list` + `game.controller.status` + `game.core.list` 与 `libretro-2048`，需拍板首个真机及 PSP/N64 等核心是否纳入首批。

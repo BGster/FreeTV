@@ -12,7 +12,7 @@
 | 工具协议 | **内部规范以 MCP 为兼容基线，内部注册表保留风险/权限/确认元数据；额外提供 OpenAI tools 风格导出适配** | 设备能力需要细粒度策略与审计，不能把 MCP 描述文本直接当权限；MCP 生态可直接复用，外部 MCP 默认隔离/只读 |
 | 输入与交互 | 语音（KWS→ASR）、遥控器、手机 App/Web、截屏/UI 树统一进 `Input Gateway`；输出来自 TTS、桌面卡片/弹窗与设备动作 | 不把 Bot 绑死在某一种输入上；所有通道共享同一会话与确认策略 |
 | 低内存策略 | `Module Supervisor` 按设备内存、当前模式、使用频率懒加载/自动卸载 ASR、TTS、视觉、游戏辅助、本地 LLM；空闲回落到规则快路径 | 常驻 ≠ 所有模块常驻；2–4GB 设备保底语音+遥控+远程，8GB 才考虑本地小模型 |
-| 游戏系统模式 | 作为**可选 profile/模块**接入，不并入 Agent 核心：游戏前端/模拟器/手柄服务按需启动，游戏类工具走同一 Policy；GPL/非 OSI 组件进程级外置 | 覆盖旧手机改掌机/主机与 Android 盒子双场景，同时守住开源合规 |
+| 游戏系统模式 | 游戏是 **FreeTV 一等能力**，但不并入 Agent 核心：统一游戏库、Game Session 与独立 Game Host 按需运行，游戏类工具走同一 Policy；GPL/非 OSI 组件进程级外置 | 覆盖旧手机改掌机/主机与 Android 盒子双场景；入口和协议稳定，资源占用随会话启停 |
 | 阶段 0 验收 | 在 Android TV AVD 上跑通「打开 B 站搜〈某电影〉」：文本/离线 ASR → Orca（或脚本化 Planner）→ MCP 工具调用 → 设备 Gateway 策略校验 → 模拟器动作 → TTS 回执 | 单条链路覆盖输入、规划、策略、工具、感知反馈、审计；先 mock 外部依赖，不等真机与真 App |
 
 **核心取舍一句话**：Agent 的“大脑”可插拔，设备工具执行边界永远在本地；先复用 Orca Runtime 验证控制面，再决定旧手机端是否需要完整内置 Planner。
@@ -64,7 +64,7 @@ flowchart TB
 | `tv-appliance` | Android 旧手机 4–8GB，接电视 | Android 前台服务 + `freetv-agentd` | 设备规则快路径；局域网 Orca；可选云 LLM | 默认面向存量旧手机；不要求 root |
 | `tv-lite` | Android 2–4GB | 同上，精简模块 | 局域网 Orca / 云端；本地仅规则 | 不常驻本地 LLM/视觉；ASR/TTS 空闲卸载 |
 | `linux-box` | x86/ARM SBC Linux 盒子 | `systemd` 管理的 `freetv-agentd` + 可选 `orca serve` | 本机 Orca 或远端 Provider | 复用 Linux 后端与 Orca 控制面 |
-| `handheld-game` | 旧手机横向改掌机/主机 | 与 `tv-appliance` 共用守护进程 + 游戏 profile | 同上 | 进入游戏模式时挂载游戏模块、手柄/性能/投屏工具 |
+| `handheld-game` | 旧手机横向改掌机/主机 | 与 `tv-appliance` 共用守护进程 + Game Session/Game Host | 同上 | 进入游戏模式时启动游戏会话、手柄/性能/投屏能力 |
 
 ### 3.2 进程模型
 
@@ -292,7 +292,7 @@ flowchart TB
 | ASR/TTS 本地模型 | 常驻权重（卸载 5 分钟） | 常驻 | 语音会话 | 空闲 5–10 分钟或内存告警 |
 | 视觉/UI 树分析 | 按需子进程 | 按需 | `screen.observe` | 任务结束立即释放 |
 | 本地小模型 | 默认不启用 | 可选常驻 | 离线复杂任务且用户开启 | 空闲 10 分钟/内存告警 |
-| 游戏辅助/模拟器前端 | 默认停用 | 默认停用 | 进入游戏模式/手动启动 | 退出游戏模式 |
+| 游戏会话 / Game Host | 无会话时停止，保留游戏库入口 | 无会话时停止，保留游戏库入口 | 用户启动游戏/进入游戏模式 | 保存并退出、异常退出后释放 |
 | 媒体源索引/同步 | 定时/按需 | 定时/按需 | 打开媒体页或同步任务 | 任务结束 |
 | 语音输出/醒目的 TTS | 按需 | 按需 | 回复 | 可以系统 TTS，省内存 |
 
@@ -345,7 +345,7 @@ flowchart TB
 | 0（当前设计后） | AVD 最小闭环 | 本文 §8.3 七项 |
 | 1 | Rust 核心守护进程 + Android/Linux 适配层雏形 + Orca MCP 接入 | 同一工具在 AVD 与 Linux 容器/主机走同一 Schema；模块可启停 |
 | 2 | 语音全链路（KWS/ASR/TTS）+ 手机配对 + 确认 UI | 离线唤醒/识别/播报；管理员手机端确认 R2 操作 |
-| 3 | 媒体/IP TV/同步源/感知工具扩展 + 游戏模式 profile | 真机 4GB 设备运行 24h 内存与恢复测试 |
+| 3 | 媒体/IP TV/同步源/感知工具扩展 + 游戏库、Game Session 与 Game Host 基础闭环 | 真机 4GB 设备运行 24h 内存与恢复测试；游戏验收另见 [gaming.md](gaming.md) |
 | 4 | 可选云 Provider、外部 MCP 隔离、发布与合规清单 | 许可证清单、隐私开关、审计导出 |
 
 ## 10. 开源与实现参考
@@ -360,7 +360,7 @@ flowchart TB
 | [scrcpy](https://github.com/Genymobile/scrcpy) / [ya-webadb](https://github.com/yume-chan/ya-webadb) / androidtvremote2 | 远程镜像、ADB 配对、Android TV 遥控协议 | scrcpy/ya-webadb 等 AGPL 组件保持独立进程/工具边界 |
 | [LtvLauncher](https://github.com/leanbitlab-org/LtvLauncher) / [phonebox](https://github.com/ersinkoc/phonebox) | TV 桌面与旧手机改副屏/遥控交互参考 | LtvLauncher GPL-3.0 外置；phonebox MIT |
 | [TVBox/FongMi](https://github.com/FongMi/TV)、[Jellyfin](https://github.com/jellyfin/jellyfin)、[Kodi](https://github.com/xbmc/xbmc) | 媒体聚合/自托管媒体库/播放器适配 | 各自许可与第三方源合规需单独评估；不内嵌抓取逻辑 |
-| [EmuELEC](https://github.com/EmuELEC/EmuELEC)、[Batocera](https://github.com/batocera-linux/batocera.linux)、[Lakka](https://github.com/libretro/Lakka-LibreELEC)、[RetroArch](https://github.com/libretro/RetroArch) | 游戏 profile、复古模拟前端与手柄生态 | 多组件混合/GPL 系许可，进程级外置；recalbox 等自有许可不直接复用 |
+| [EmuELEC](https://github.com/EmuELEC/EmuELEC)、[Batocera](https://github.com/batocera-linux/batocera.linux)、[Lakka](https://github.com/libretro/Lakka-LibreELEC)、[RetroArch](https://github.com/libretro/RetroArch) | 一等游戏能力的 Game Host、复古模拟前端与手柄生态；系统设计见 [gaming.md](gaming.md) | 多组件混合/GPL 系许可，进程级外置；recalbox 等自有许可不直接复用 |
 
 ## 11. 待用户拍板的关键问题
 
@@ -369,4 +369,4 @@ flowchart TB
 3. **语音唤醒方案**：默认常驻 `sherpa-onnx` KWS，还是默认按键/遥控器唤醒、语音开关按需启用？影响耗电、常驻内存与开机自启复杂度。
 4. **外部 MCP 接入策略**：阶段 1 是否就允许用户挂第三方 MCP？建议先只读白名单 + 管理员逐项授权；还是阶段 0–2 完全内置工具、不开外部 MCP。
 5. **管理员确认通道**：高危操作默认必须手机端管理员确认，还是接受 TV 端随机码 + 遥控器确认（无手机也能用）？影响离线家庭场景。
-6. **游戏模式优先级**：阶段 2 是否纳入游戏 profile（旧手机掌机/主机），还是先聚焦电视媒体与设备控制，游戏留到后续独立工单？
+6. **游戏首个真机与核心范围**：游戏已是确定的一等能力；需拍板首个 Android 手机/Amlogic/Rockchip 设备，以及首批轻量核心是否包含 PSP/N64。详见 [gaming.md](gaming.md) §15。
