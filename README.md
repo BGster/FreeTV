@@ -25,6 +25,18 @@ flowchart LR
     I -.按需.-> L[Linux/真机/其他后端]
 ```
 
+## 阶段 0 快速开始
+
+`stage0-mvp` 已实现最小离线闭环：单次按键/命令触发、脚本 Planner、严格五工具网关、host fake / ADB Intent transport、mock B 站播放、文本通知与 host-log 回退、JSONL 审计，以及 R0–R4 强制执行。
+
+```bash
+# Python 3.11+，无第三方依赖、账号或网络
+scripts/verify-stage0.sh
+python3 -m freetv --state-dir /tmp/freetv-stage0-demo demo --wake-key enter
+```
+
+完整运行、R2 确认、可选 stdio MCP 与 AVD 命令见 [Stage 0 运行手册](docs/runbooks/stage0-demo.md)。host fake 的 22 项自动化测试已通过；Android APK/AVD/真机尚未实测。
+
 ## 文档
 
 - 项目目标与阶段：[`docs/goals.md`](docs/goals.md)
@@ -40,4 +52,4 @@ flowchart LR
 
 ## 状态
 
-项目处于立项与阶段 0 最小闭环实施准备阶段（2026-12-21）。全系统最小化复盘与最终设计已落入 [`ledger/decisions.md`](ledger/decisions.md) 和工单 [`ledger/tickets/agent-design.md`](ledger/tickets/agent-design.md)：阶段 0 仅验收 AVD 断网最小链路；游戏降级为非重点/deferred；更多工具、R3 确认、真机常驻、Linux/云/外部 MCP 均由真实验收需求触发后再立项。
+阶段 0 最小代码闭环已完成 host fake 验证（2026-12-21）：22 项离线自动化测试通过，主链路可一键运行；Android APK、AVD 与真机验证仍是明确缺口。详见 [`ledger/tickets/stage0-mvp.md`](ledger/tickets/stage0-mvp.md) 和 [运行手册](docs/runbooks/stage0-demo.md)。全系统最小化设计见 [`ledger/decisions.md`](ledger/decisions.md) 与 [`ledger/tickets/agent-design.md`](ledger/tickets/agent-design.md)；游戏、更多工具、R3 确认、真机常驻、Linux/云/外部 MCP 仍由真实验收需求触发后再立项。

@@ -57,3 +57,7 @@
   只把业务口径、优先级、跨仓取舍、不可逆操作与授权门禁交给用户拍板。
 - **最小化评审门**：新增/重规划系统或工具前先问「能否复用现有能力、能否不写代码、能否延后到有真实场景」；阶段 0 只保留验证闭环必需组件，重型框架、插件宿主、多端确认、未验证工具集默认不做或标 deferred，结论写回决策台账与工单。
 - 日常复用 `dev-taste` 与 `dev-tools` 等现成技能与脚本；用户纠正沉淀回规则与文档。
+
+## 6. 阶段 0 执行记录
+
+`stage0-mvp` 按本流程在独立 worktree 与 `feature/stage0-mvp` 分支实施。工单与逐项验收见 [`ledger/tickets/stage0-mvp.md`](../ledger/tickets/stage0-mvp.md)，一键命令和真实结果见 [`docs/runbooks/stage0-demo.md`](runbooks/stage0-demo.md)。host fake 测试通过不等于 AVD/真机验收，发布前仍须如实核验该缺口。
