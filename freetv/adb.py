@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import time
 from pathlib import Path
@@ -64,9 +65,12 @@ class AdbIntentTransport(DeviceTransport):
 
     def _request(self, action: str, extras: list[str], foreground: bool) -> dict[str, Any]:
         request_id = new_id("adb")
-        target = ["shell", "am", "start", "-W", "-n", ACTIVITY] if foreground else ["shell", "am", "broadcast", "-n", RECEIVER]
-        command = target + ["--es", "stage0_action", action, "--es", "stage0_request_id", request_id] + extras
-        completed = self._run(command)
+        target = ["shell", "am", "start", "-S", "-W", "-n", ACTIVITY] if foreground else ["shell", "am", "broadcast", "-n", RECEIVER]
+        command = ["--es", "stage0_action", shlex.quote(action), "--es", "stage0_request_id", shlex.quote(request_id)]
+        for index in range(0, len(extras), 3):
+            flag, key, value = extras[index:index + 3]
+            command.extend([flag, key, shlex.quote(value)])
+        completed = self._run(target + command)
         if completed.returncode != 0:
             detail = (completed.stderr or completed.stdout or "ADB intent failed").strip()
             raise TransportError(detail[:300], "INTERNAL")

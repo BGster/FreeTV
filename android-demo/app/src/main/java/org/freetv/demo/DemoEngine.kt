@@ -7,6 +7,7 @@ import android.widget.Toast
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
 
 /** Fixed Stage 0 mock actions. No network, arbitrary intent URI, shell, or real media. */
 object DemoEngine {

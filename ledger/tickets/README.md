@@ -4,8 +4,9 @@
 
 | feature | 标题 | 状态 | 最近更新 |
 | --- | --- | --- | --- |
-| [`stage0-mvp`](stage0-mvp.md) | 阶段 0 最小离线闭环 | 完成（host fake 22 测试通过；AVD/真机未验收） | 2026-12-21 |
-| [`agent-design`](agent-design.md) | Agent / Tool 最小化设计与全系统收敛（游戏 deferred） | 设计收敛完成（最终版）；阶段 0 host 闭环完成，AVD 待验证 | 2026-12-21 |
+| [`stage0-avd-verification`](stage0-avd-verification.md) | 阶段 0 Android TV AVD 实测补缺 | 完成（API 36 TV AVD/APK 实测通过；host 22 测试通过；实体设备未验收） | 2026-12-22 |
+| [`stage0-mvp`](stage0-mvp.md) | 阶段 0 最小离线闭环 | 完成（host fake 22 测试通过；AVD 见 stage0-avd-verification；真机未验收） | 2026-12-22 |
+| [`agent-design`](agent-design.md) | Agent / Tool 最小化设计与全系统收敛（游戏 deferred） | 设计收敛完成（最终版）；阶段 0 host/AVD 闭环完成 | 2026-12-22 |
 | [`technical-routes`](technical-routes.md) | 技术路线调研：Android TV 系统改造 vs Linux + TV 应用 | 完成 | 2026-12-21 |
 | [`open-source-landscape`](open-source-landscape.md) | 开源项目调研：可复用地图与上游跟随策略 | 完成 | 2026-12-21 |
 
