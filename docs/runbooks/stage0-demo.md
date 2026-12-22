@@ -1,6 +1,6 @@
 # Stage 0 最小闭环运行手册
 
-状态日期：2026-12-21。阶段 0 已在本机用 host fake transport 跑通离线闭环；**Android APK、真机与 AVD 均未实测**。
+状态日期：2026-12-22。阶段 0 已在本机用 host fake transport 跑通离线闭环，并完成 Debug APK 编译与离线 Android TV API 36 AVD 实测；**实体 Android TV/盒子仍未实测**。
 
 ## 1. 前置条件
 
@@ -37,7 +37,7 @@ TTS/host-log: 已在 B 站播放流浪地球
 - `receipts.json`：按 `call_id` 去重的成功结果；
 - `confirmations.json`：R2 人工确认记录（发生高音量操作时生成）。
 
-2026-12-21 实测：`scripts/verify-stage0.sh` 返回码 0，`Ran 22 tests`，最终 `OK`。测试包含真实 stdio MCP 子进程，并对主链路禁用 socket；不是只测试静态函数。
+2026-12-22 实测：`scripts/verify-stage0.sh` 返回码 0，`Ran 22 tests in 0.564s`，最终 `OK`。测试包含真实 stdio MCP 子进程，并对主链路禁用 socket；不是只测试静态函数。
 
 ## 3. 手动演示
 
@@ -101,50 +101,74 @@ python3 -m freetv --state-dir /tmp/freetv-stage0-demo mcp
 
 工作目录必须是本仓库根目录。Orca 配置文件位置随版本变化，本手册不修改用户全局配置。脚本 Planner 默认不走 MCP，因此 Orca 断开不影响离线演示；外部 MCP 服务在阶段 0–2 不接入。
 
-## 6. Android TV AVD（命令已准备，未在本机执行）
+## 6. Android TV AVD（2026-12-22 API 36 离线实测通过）
 
-本机 2026-12-21 检查结果：`adb`、`emulator`、`avdmanager`、`sdkmanager`、`qemu-system-aarch64` 均不在 PATH，`$HOME/Library/Android/sdk` 不存在。为避免大型 SDK/系统镜像下载失控，本次没有安装工具链。
+本机为 arm64 macOS，SDK 位于 `$HOME/Library/Android/sdk`。2026-12-22 已安装：
 
-具备 Android SDK 后，优先使用一键脚本；它默认不下载，只有显式传 `--install-image` 才允许下载系统镜像：
+- `cmdline-tools;latest`、`platform-tools` 37.0.3、`platforms;android-35` rev 2、`build-tools;35.0.0`、`emulator` 37.3.10；
+- `system-images;android-36;android-tv;arm64-v8a` rev 4（官方列表没有 API 35 TV 镜像）；
+- Gradle 8.9 位于临时工具目录（`gradle-8.9/bin/gradle`，JVM 17.0.20），编译依赖已进入本机公开缓存；仓库不提交 Gradle wrapper 或二进制。
 
-```bash
-# 已有 SDK、TV 镜像、APK 或兼容 Gradle 缓存时；启动参数包含 -netnone
-scripts/avd-stage0.sh --headless
-
-# 明确需要下载默认 API 35 TV 镜像时
-scripts/avd-stage0.sh --headless --install-image
-```
-
-也可手工创建离线 TV AVD（镜像 API/ABI 以本机已安装项为准）：
+首次安装可拆分组件重试，避免单个大包卡住整个流程：
 
 ```bash
-sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;android-tv;arm64-v8a'
-avdmanager create avd \
-  --name freetv-stage0-tv \
-  --package 'system-images;android-35;android-tv;arm64-v8a' \
+SDK="$HOME/Library/Android/sdk"
+sdkmanager --sdk_root="$SDK" 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0'
+sdkmanager --sdk_root="$SDK" 'emulator'
+sdkmanager --sdk_root="$SDK" 'system-images;android-36;android-tv;arm64-v8a'
+avdmanager create avd --force \
+  --name FreeTV_Stage0_API_36 \
+  --package 'system-images;android-36;android-tv;arm64-v8a' \
   --device 'tv_1080p'
-emulator -avd freetv-stage0-tv \
-  -no-window -no-audio -no-snapshot -wipe-data -netnone
 ```
 
-另一个终端构建并安装 Demo（需要本机已有兼容 Gradle/Android 插件缓存；仓库没有伪造 wrapper）：
+编译 APK（首次联网解析公开依赖，之后离线可复跑）：
 
 ```bash
 cd android-demo
-gradle --offline :app:assembleDebug
-adb -s emulator-5554 install -r app/build/outputs/apk/debug/app-debug.apk
-cd ..
-python3 -m freetv --backend adb --serial emulator-5554 \
-  --state-dir /tmp/freetv-stage0-avd demo --wake-key enter
+"$GRADLE" :app:assembleDebug
+# 后续离线复跑
+"$GRADLE" --offline :app:assembleDebug
 ```
 
-ADB 实现只使用固定 `org.freetv.demo` Activity/Receiver、白名单 keyevent 和 `run-as` 读取/清理 App 私有结果文件；没有 root、任意 shell、任意 Intent URI 或真实媒体访问。
+一键脚本默认不下载系统镜像，只有显式传 `--install-image` 才允许下载。已有 APK 时用 `--skip-build`，需要检查现场可加 `--keep-running`：
+
+```bash
+# 完整一键构建（首次可设 GRADLE_OFFLINE=0）并启动离线 TV AVD
+GRADLE=/path/to/gradle-8.9/bin/gradle GRADLE_OFFLINE=0 \
+  scripts/avd-stage0.sh --headless
+
+# 已编译 APK 后复跑主链路并保留模拟器
+GRADLE=/path/to/gradle-8.9/bin/gradle \
+  scripts/avd-stage0.sh --headless --skip-build --keep-running
+```
+
+脚本以 `-no-snapshot -no-boot-anim -no-metrics -no-ethernet -port 5554` 启动，headless 再追加 `-no-window -no-audio`；启动后执行 `svc wifi disable`、`svc data disable`、`settings put global airplane_mode_on 1`，等待 `sys.boot_completed=1`，安装 Debug APK，清理 Demo 私有状态后执行 `bin/freetv-tool --state-dir ... --backend adb --serial emulator-5554 demo --wake-key enter`。本机 Emulator 37.3.10 在 `-netnone` 下启动失败，因此改用 `-no-ethernet` 加系统内断网；实测 `airplane_mode_on=1`、`wifi_on=0`、`ip route` 为空、`wlan0/hwsim0` 为 DOWN，仅 `lo` 有地址。
+
+2026-12-22 实测结果：
+
+- AVD `FreeTV_Stage0_API_36`（`tv_1080p`，Android TV API 36，`arm64-v8a`）headless 启动约 14.3 秒完成 boot；ADB 设备为 `emulator-5554`。
+- Debug APK 802K，SHA-256 `029d491749f0582553e20b26f1b1cbfd2b46a64ffb8dfeb3a0c3d130384271aa`；`adb install -r` 返回 `Success`。
+- 按键触发 `demo --wake-key enter` 退出码 0，返回 `ok=true`、`state=idle`、`response=已在 B 站播放流浪地球`；五工具按序真实执行：`app.launch` → `media.search_play` → `device.set_volume`（低音量 R1 自动）→ `ui.notify`（`delivery=host-log`、`spoke=false`，logcat 可见正文）→ `screen.observe`（`ui_text` 含 `page=playing`、`流浪地球` 与播放状态）。
+- ADB 验收器 21 项全部通过（`21 PASS / 0 FAIL`）：覆盖 `screen.observe`、host-log/TTS、R2 批准/拒绝/30 秒超时（实测等待 31 秒）、R3 `app.install` 拒绝、R4 `debug.shell`/`system.root` 永久拒绝与 JSONL 审计。Android 音量硬件量化为 15 级，例如请求 35 实际读回 33、批准后请求 90 读回 93；验收按真实读回值断言。
+- 审计 `audit.jsonl` 共 29 条：`policy.allow` 10、`tool.result` 10、`feedback.tts` 1、`policy.confirm` 5、`policy.block` 3；主链路与 R2/R3/R4 的输入、确认要求/结果和工具输出均可追溯。独立 CLI `confirm --approve/--deny` 的终端动作本身不追加单独事件，其效果体现在后续 `policy.allow`/`policy.block` 与原始命令输出中。
+- `scripts/verify-stage0.sh` 返回码 0，`Ran 22 tests in 0.564s`，`OK`。
+
+原始证据保存在仓库外（临时目录，可能被系统清理）：
+
+`/private/var/folders/0j/f3m673v518s6c7_sgrfwftd40000gn/T/opencode/freetv-stage0-avd-evidence/`
+
+关键文件：`final-main-avd-demo-v3.log`（boot + 一键主链路）、`final-main-logcat.txt`、`final-main-audit.jsonl`、`final-main-summary-v3.txt`、`final-main-offline-device.txt`、`adb-acceptance-run.log`、`adb-acceptance-raw.txt`、`adb-acceptance-summary.json`、`adb-acceptance-audit.jsonl`、`verify-stage0.log`、`gradle-build-offline.log`、`gradle-version.txt`、`apk-sha256.txt`、`sdk-installed-final.txt`、`avd-list-after-create.txt`。
+
+ADB 实现只使用固定 `org.freetv.demo` Activity/Receiver、白名单 keyevent 和 `run-as` 读取/清理 App 私有结果文件；没有 root、任意 shell、任意 Intent URI 或真实媒体访问。ADB intent 参数在远端 shell 前统一做 `shlex.quote`，避免通知等多词文本被截断；foreground `am start` 使用 `-S` 确保每次动作得到独立结果。
 
 ## 7. 已知限制与后续工作
 
 - 仅本地 fixture 的 B 站 mock，不搜索或播放真实内容；媒体状态不是商业账号数据。
 - 无唤醒词模型、常驻监听、前台服务、自启动或手机确认；每次按键/命令只触发一轮。
-- host fake 与 Android Demo 都实现相同五工具契约，但 Android 源码尚未编译，AVD/真机验收仍是明确缺口。
+- Debug APK 与离线 Android TV API 36 ARM64 AVD 主链路已实测；实体 Android TV/盒子、其他 API/ABI 组合仍未实测。
 - host fake 与 Android 通知都使用文档允许的 `host-log` 回退，`spoke=false`；终端打印回应，但未宣称系统 TTS 已发声。
 - 工具超时后停止后续计划且不重试；标准库线程无法强杀已开始的传输动作，这是阶段 0 的边界。
-- 后续只在单独工单与授权下补 AVD 实测；不要借此重新引入常驻进程、外部 MCP、多 Provider 或重框架。
+- Android 音量按系统 15 级量化，CLI 请求值与设备读回值可能相差数个百分比；R2 判定以请求值为准，重试/验收以设备读回值为准。
+- 构建依赖外部 Gradle 8.9 与公开依赖缓存，仓库不保存 wrapper；SDK/镜像安装依赖本机 Android SDK 网络与授权。
+- 后续真实媒体、实体设备与语音输出只在单独工单与授权下推进；不要借此重新引入常驻进程、外部 MCP、多 Provider 或重框架。

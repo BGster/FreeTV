@@ -5,14 +5,14 @@ set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 SDK=${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}
-AVD_NAME=${AVD_NAME:-FreeTV_Stage0_API_35}
+AVD_NAME=${AVD_NAME:-FreeTV_Stage0_API_36}
 ARCH=$(uname -m)
 if [ "$ARCH" = "arm64" ] || [ "$ARCH" = "aarch64" ]; then
   DEFAULT_ABI=arm64-v8a
 else
-  DEFAULT_ABI=x86
+  DEFAULT_ABI=x86_64
 fi
-IMAGE=${IMAGE:-"system-images;android-35;android-tv;$DEFAULT_ABI"}
+IMAGE=${IMAGE:-"system-images;android-36;android-tv;$DEFAULT_ABI"}
 APK=${APK:-"$ROOT/android-demo/app/build/outputs/apk/debug/app-debug.apk"}
 STATE_DIR=${STATE_DIR:-"$ROOT/.freetv/avd-demo"}
 SERIAL=${SERIAL:-emulator-5554}
@@ -23,7 +23,7 @@ KEEP_RUNNING=0
 
 usage() {
   printf '%s\n' "Usage: scripts/avd-stage0.sh [--headless] [--keep-running] [--skip-build] [--apk FILE] [--install-image]"
-  printf '%s\n' "Environment: ANDROID_SDK_ROOT, AVD_NAME, IMAGE, APK, STATE_DIR, SERIAL"
+  printf '%s\n' "Environment: ANDROID_SDK_ROOT, AVD_NAME, IMAGE, APK, STATE_DIR, SERIAL, GRADLE, GRADLE_OFFLINE"
 }
 
 while [ "$#" -gt 0 ]; do
@@ -57,11 +57,18 @@ if [ -n "$missing" ]; then
   printf '%s\n' "Install Android cmdline-tools, platform-tools, and emulator, then rerun." >&2
   exit 3
 fi
+PATH=$(dirname "$ADB"):$PATH
+export PATH
 
 if [ "$SKIP_BUILD" -eq 0 ]; then
   if [ ! -f "$APK" ]; then
-    if command -v gradle >/dev/null 2>&1; then
-      (cd "$ROOT/android-demo" && gradle --offline :app:assembleDebug)
+    GRADLE=${GRADLE:-gradle}
+    if command -v "$GRADLE" >/dev/null 2>&1 || [ -x "$GRADLE" ]; then
+      if [ "${GRADLE_OFFLINE:-1}" -eq 1 ]; then
+        (cd "$ROOT/android-demo" && "$GRADLE" --offline :app:assembleDebug)
+      else
+        (cd "$ROOT/android-demo" && "$GRADLE" :app:assembleDebug)
+      fi
     elif [ -x "$ROOT/android-demo/gradlew" ]; then
       (cd "$ROOT/android-demo" && ./gradlew --offline :app:assembleDebug)
     else
@@ -96,7 +103,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 if ! "$ADB" -s "$SERIAL" get-state >/dev/null 2>&1; then
-  args="-avd $AVD_NAME -no-snapshot -no-boot-anim -no-metrics -netnone -port ${SERIAL#emulator-}"
+  args="-avd $AVD_NAME -no-snapshot -no-boot-anim -no-metrics -no-ethernet -port ${SERIAL#emulator-}"
   [ "$HEADLESS" -eq 1 ] && args="$args -no-window -no-audio"
   # shellcheck disable=SC2086
   "$EMULATOR" $args &

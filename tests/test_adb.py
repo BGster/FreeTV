@@ -54,6 +54,8 @@ class AdbContractTests(unittest.TestCase):
         notified = transport.notify("合成通知", True, "card", 4000, "synthetic-message")
         self.assertTrue(notified["delivered"])
         self.assertIn(RECEIVER, runner.commands[-2])
+        transport.notify("合成 通知", True, "card", 4000, "synthetic-message")
+        self.assertIn("'合成 通知'", runner.commands[-2])
 
     def test_observe_summary_is_text_only(self) -> None:
         transport = AdbIntentTransport(runner=FakeAdbRunner(), poll_attempts=1, poll_interval=0)
