@@ -15,6 +15,7 @@ from .audit import AuditLog
 from .confirmations import ConfirmationError, ConfirmationStore
 from .errors import user_message_for_error
 from .gateway import ToolGateway
+from .jellyfin import JellyfinClient
 from .linux import LinuxDeviceTransport
 from .linux_planner import LinuxScriptedPlanner
 from .manifest import ToolManifest
@@ -24,6 +25,7 @@ from .planner import ScriptedPlanner
 from .session import PLANNER_TIMEOUT_SECONDS, Stage0Session
 from .transport import DeviceTransport, FakeDeviceTransport, TransportError
 from .util import dump_json
+from .voice import MAX_WAV_BYTES, VoiceError, VoicePipeline
 
 
 def _env_bool(name: str, default: bool = True) -> bool:
@@ -56,6 +58,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--media-dirs", default=os.environ.get("FREETV_MEDIA_DIRS", ""), help="optional path-separated additional media directories")
     parser.add_argument("--iptv-playlist", default=os.environ.get("FREETV_IPTV_PLAYLIST", ""), help="optional path-separated M3U/M3U8 playlist files")
     parser.add_argument("--iptv-dir", type=Path, default=Path(os.environ.get("FREETV_IPTV_DIR", "/var/lib/freetv/iptv")))
+    parser.add_argument("--jellyfin-url", default=os.environ.get("FREETV_JELLYFIN_URL", ""), help="optional Jellyfin server base URL")
+    parser.add_argument("--jellyfin-api-key", default=os.environ.get("FREETV_JELLYFIN_API_KEY", ""), help="Jellyfin API key (prefer env)")
+    parser.add_argument("--jellyfin-user-id", default=os.environ.get("FREETV_JELLYFIN_USER_ID", ""), help="optional Jellyfin user id for /Users/{id}/Items")
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("list", help="print the static five-tool manifest")
@@ -80,6 +85,11 @@ def _parser() -> argparse.ArgumentParser:
     run.add_argument("--source", choices=["text", "key", "voice"], default="text")
     run.add_argument("--wake-key", choices=["wakeup", "dpad_center", "enter"], help="inject one key before planning")
     _planner_options(run)
+
+    voice = commands.add_parser("voice", help="transcribe one offline WAV and run one Planner turn")
+    voice.add_argument("--wav", type=Path, required=True)
+    voice.add_argument("--session-id")
+    _planner_options(voice)
 
     demo = commands.add_parser("demo", help="run the canonical 流浪地球 chain, then observe text state")
     demo.add_argument("--session-id")
@@ -111,11 +121,16 @@ def _transport(options: argparse.Namespace) -> DeviceTransport:
         media_dirs += [Path(item) for item in str(getattr(options, "media_dirs", "") or "").split(os.pathsep) if item.strip()]
         playlists = _env_paths("FREETV_IPTV_PLAYLIST")
         playlists += [Path(item) for item in str(getattr(options, "iptv_playlist", "") or "").split(os.pathsep) if item.strip()]
+        url = getattr(options, "jellyfin_url", "") or ""
+        api_key = getattr(options, "jellyfin_api_key", "") or ""
+        jellyfin = JellyfinClient(url, api_key, getattr(options, "jellyfin_user_id", "") or None) if url and api_key else None
         return LinuxDeviceTransport(
             options.kodi_url,
             media_dirs=media_dirs,
             iptv_playlist=playlists,
             iptv_dir=getattr(options, "iptv_dir", None),
+            jellyfin=jellyfin,
+            state_dir=options.state_dir,
         )
     return FakeDeviceTransport(options.state_dir)
 
@@ -153,6 +168,24 @@ def _verify() -> int:
     suite = unittest.defaultTestLoader.discover(str(root / "tests"), top_level_dir=str(root))
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     return 0 if result.wasSuccessful() else 1
+
+
+def _run_voice(options: argparse.Namespace, session: Stage0Session) -> dict[str, Any]:
+    path = Path(options.wav)
+    try:
+        size = path.stat().st_size
+        if size <= 0 or size > MAX_WAV_BYTES:
+            raise VoiceError(f"WAV size must be between 1 and {MAX_WAV_BYTES} bytes", "INVALID_ARGUMENT")
+        payload = path.read_bytes()
+    except OSError as error:
+        return {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": f"cannot read WAV file: {error}", "user_message": user_message_for_error("INVALID_ARGUMENT")}}
+    except VoiceError as error:
+        return {"ok": False, "error": {"code": error.code, "message": str(error), "user_message": user_message_for_error(error.code)}}
+    pipeline = VoicePipeline(session, work_dir=options.state_dir / "voice")
+    try:
+        return pipeline.run(payload, session_id=options.session_id)
+    except VoiceError as error:
+        return {"ok": False, "error": {"code": error.code, "message": str(error), "user_message": user_message_for_error(error.code)}}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -222,6 +255,10 @@ def main(argv: list[str] | None = None) -> int:
             gateway, options.state_dir, planner=_planner(options), planner_timeout_s=_planner_timeout(options),
         )
         try:
+            if options.command == "voice":
+                result = _run_voice(options, session)
+                _print(result)
+                return 0 if result["ok"] else 1
             wake_key = getattr(options, "wake_key", None)
             if wake_key:
                 gateway.transport.wake(wake_key)

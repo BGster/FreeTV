@@ -206,9 +206,14 @@ class ToolGateway:
         self._save_receipt(call_id, result)
         self.audit.record("tool.result", decision="allow", result_status="ok", **fields)
         if tool == "ui.notify" and clean["speak"]:
+            tts = output.get("tts") or {}
             self.audit.record(
                 "feedback.tts", decision="fallback" if not output.get("spoke") else "allow", result_status="ok",
-                args_redacted={"sink": output["sink"], "spoke": output["spoke"]}, **{
+                args_redacted={
+                    "sink": output["sink"], "spoke": output["spoke"],
+                    "backend": tts.get("backend", "none"), "artifact": tts.get("artifact", ""),
+                    "bytes": tts.get("bytes", 0), "played": bool(tts.get("played", False)),
+                }, **{
                     key: value for key, value in fields.items() if key != "args_redacted"
                 },
             )

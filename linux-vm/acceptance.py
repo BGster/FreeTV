@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -14,8 +16,31 @@ from typing import Any
 
 ROOT = Path("/tmp/freetv")
 STATE = Path("/var/lib/freetv/state")
+ENV_FILE = Path("/etc/freetv/freetv.env")
 KODI_URL = os.environ.get("FREETV_KODI_URL", "http://127.0.0.1:8080/jsonrpc")
+WEB_PORT = int(os.environ.get("FREETV_WEB_PORT", "8090"))
 BASE = [sys.executable, "-m", "freetv", "--backend", "linux", "--state-dir", str(STATE)]
+
+
+def read_env_file() -> dict[str, str]:
+    values: dict[str, str] = {}
+    if not ENV_FILE.is_file():
+        return values
+    for raw in ENV_FILE.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+            value = value[1:-1]
+        values[key.strip()] = value
+    return values
+
+
+def apply_env_file() -> None:
+    for key, value in read_env_file().items():
+        os.environ.setdefault(key, value)
 
 
 def rpc(method: str, params: dict[str, Any] | None = None) -> Any:
@@ -28,14 +53,38 @@ def rpc(method: str, params: dict[str, Any] | None = None) -> Any:
     return payload["result"]
 
 
-def cli(*arguments: str, check: bool = True) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
+def cli(
+    *arguments: str, check: bool = True, env_extra: dict[str, str] | None = None
+) -> tuple[subprocess.CompletedProcess[str], dict[str, Any]]:
     env = dict(os.environ, PYTHONPATH=str(ROOT), FREETV_MEDIA_DIR="/var/lib/freetv/media")
+    if env_extra:
+        env.update(env_extra)
     result = subprocess.run(
         [*BASE, *arguments], cwd=ROOT, env=env, text=True, capture_output=True, timeout=40, check=False,
     )
     if check and result.returncode != 0:
         raise AssertionError(f"CLI failed: {result.args}\n{result.stdout}\n{result.stderr}")
     return result, json.loads(result.stdout)
+
+
+def web_request(
+    method: str, path: str, body: bytes | None = None, headers: dict[str, str] | None = None
+) -> tuple[int, bytes]:
+    connection = http.client.HTTPConnection("127.0.0.1", WEB_PORT, timeout=15)
+    try:
+        connection.request(method, path, body=body, headers=headers or {})
+        response = connection.getresponse()
+        return response.status, response.read()
+    finally:
+        connection.close()
+
+
+def web_json(method: str, path: str, payload: dict[str, Any] | None = None) -> tuple[int, dict[str, Any], str]:
+    body = json.dumps(payload).encode() if payload is not None else None
+    headers = {"Content-Type": "application/json"} if body else {}
+    status, raw = web_request(method, path, body, headers)
+    text = raw.decode("utf-8")
+    return status, json.loads(text), text
 
 
 def active_player() -> dict[str, Any]:
@@ -51,6 +100,19 @@ def player_speed(player_id: int) -> int:
 def player_position(player_id: int) -> float:
     clock = rpc("Player.GetProperties", {"playerid": player_id, "properties": ["time"]})["time"]
     return clock["hours"] * 3600 + clock["minutes"] * 60 + clock["seconds"] + clock["milliseconds"] / 1000
+
+
+def wait_position(player_id: int, minimum: float, seconds: float = 15) -> float:
+    deadline = time.monotonic() + seconds
+    position = player_position(player_id)
+    while position < minimum and time.monotonic() < deadline:
+        time.sleep(0.2)
+        position = player_position(player_id)
+    return position
+
+
+def wav_header_ok(payload: bytes) -> bool:
+    return len(payload) > 44 and payload[:4] == b"RIFF" and payload[8:12] == b"WAVE"
 
 
 def mcp_check() -> list[dict[str, Any]]:
@@ -77,6 +139,9 @@ def mcp_check() -> list[dict[str, Any]]:
 
 
 def main() -> None:
+    apply_env_file()
+    jellyfin_key = os.environ.get("FREETV_JELLYFIN_API_KEY", "")
+    assert jellyfin_key, "FREETV_JELLYFIN_API_KEY is not configured in /etc/freetv/freetv.env"
     audit = STATE / "audit.jsonl"
     previous = len(audit.read_text().splitlines()) if audit.exists() else 0
     assert rpc("JSONRPC.Ping") == "pong"
@@ -86,13 +151,12 @@ def main() -> None:
     assert launched_played["ok"], launched_played
     media = next(item for item in launched_played["results"] if item["tool"] == "media.search_play")
     assert media["result"]["status"] == "playing", media
+    auto_notify = next(item for item in launched_played["results"] if item["tool"] == "ui.notify")
+    assert auto_notify["result"]["spoke"] is True, auto_notify
+    assert auto_notify["result"]["tts"]["artifact"].startswith("tts/"), auto_notify
     player = active_player()
     assert player_speed(player["playerid"]) == 1
-    deadline = time.monotonic() + 10
-    playback_position = player_position(player["playerid"])
-    while playback_position < 1 and time.monotonic() < deadline:
-        time.sleep(0.2)
-        playback_position = player_position(player["playerid"])
+    playback_position = wait_position(player["playerid"], 1.0)
     assert playback_position >= 1, "Kodi playback did not advance"
 
     _, ambiguous = cli("run", "--text", "小飞，播放流浪", "--session-id", "live-acceptance-ambig")
@@ -142,11 +206,7 @@ def main() -> None:
     assert channel_media["result"]["playback"]["title"] == "CCTV-1 综合", channel_media
     channel_player = active_player()
     assert player_speed(channel_player["playerid"]) == 1
-    deadline = time.monotonic() + 10
-    channel_position = player_position(channel_player["playerid"])
-    while channel_position < 1 and time.monotonic() < deadline:
-        time.sleep(0.2)
-        channel_position = player_position(channel_player["playerid"])
+    channel_position = wait_position(channel_player["playerid"], 1.0)
     assert channel_position >= 1, "IPTV channel playback did not advance"
 
     _, notification = cli(
@@ -158,9 +218,115 @@ def main() -> None:
     assert observed["ok"] and observed["result"]["page"]["state"] == "playing", observed
     mcp = mcp_check()
 
+    # Jellyfin thin adapter against the local fake Jellyfin HTTP server.
+    _, jellyfin_played = cli(
+        "call", "media.search_play", "--args",
+        '{"query":"星际穿越","provider":"jellyfin","autoplay":true}', "--session-id", "live-jellyfin",
+    )
+    assert jellyfin_played["ok"], jellyfin_played
+    jellyfin_result = jellyfin_played["result"]
+    assert jellyfin_result["provider"] == "jellyfin", jellyfin_result
+    assert jellyfin_result["status"] == "playing", jellyfin_result
+    assert jellyfin_result["playback"]["title"] == "星际穿越", jellyfin_result
+    jellyfin_player = active_player()
+    assert player_speed(jellyfin_player["playerid"]) == 1
+    jellyfin_item = rpc("Player.GetItem", {"playerid": jellyfin_player["playerid"], "properties": ["file"]}).get("item", {})
+    stream_url = jellyfin_item.get("file", "")
+    assert "/Videos/jf-movie-1/stream" in stream_url, stream_url
+    assert "static=true" in stream_url and "api_key=" in stream_url, stream_url
+    jellyfin_position = wait_position(jellyfin_player["playerid"], 0.5)
+    assert jellyfin_position >= 0.5, "Jellyfin stream playback did not advance"
+    jellyfin_stdout = json.dumps(jellyfin_played, ensure_ascii=False)
+    assert jellyfin_key not in jellyfin_stdout and "api_key" not in jellyfin_stdout
+    stream_redacted = stream_url.replace(jellyfin_key, "<redacted>")
+    assert jellyfin_key not in stream_redacted
+
+    status, library, library_raw = web_json("GET", "/api/library")
+    assert status == 200 and library.get("ok"), library
+    jellyfin_library = library.get("jellyfin", [])
+    assert any(item["title"] == "星际穿越" for item in jellyfin_library), library
+    assert jellyfin_key not in library_raw and "api_key" not in library_raw
+
+    # Real offline TTS: espeak-ng synthesizes a WAV under the state dir.
+    espeak = shutil.which("espeak-ng")
+    assert espeak, "espeak-ng is not installed"
+    espeak_version = subprocess.run([espeak, "--version"], text=True, capture_output=True, timeout=10, check=False)
+    tts_text = json.dumps({"text": "小飞语音反馈验收", "speak": True}, ensure_ascii=False)
+    _, tts_notice = cli(
+        "call", "ui.notify", "--args", tts_text, "--session-id", "live-voice", "--call-id", "live-tts-proof"
+    )
+    assert tts_notice["ok"], tts_notice
+    assert tts_notice["result"]["spoke"] is True, tts_notice
+    tts_info = tts_notice["result"]["tts"]
+    assert tts_info["backend"] in {"espeak", "command"}, tts_notice
+    assert tts_info["artifact"].startswith("tts/"), tts_notice
+    tts_wav = STATE / tts_info["artifact"]
+    assert tts_wav.is_file(), tts_info
+    tts_bytes = tts_wav.read_bytes()
+    assert wav_header_ok(tts_bytes), tts_info
+    assert tts_info["bytes"] == len(tts_bytes), tts_info
+
+    # Offline voice loop: real WAV -> command ASR -> session(source="voice").
+    voice_wav = STATE / "voice-input.wav"
+    synth = subprocess.run(
+        [espeak, "-w", str(voice_wav), "--stdin"], input="FreeTV voice acceptance",
+        text=True, capture_output=True, timeout=20, check=False,
+    )
+    assert synth.returncode == 0, synth.stderr
+    voice_payload = voice_wav.read_bytes()
+    assert wav_header_ok(voice_payload)
+    fake_asr = ROOT / "tests" / "fake_asr.py"
+    voice_env = {
+        "FREETV_ASR_BACKEND": "command",
+        "FREETV_ASR_COMMAND": f"{sys.executable} {fake_asr}",
+        "FREETV_FAKE_ASR_TEXT": "小飞，播放 星际穿越",
+    }
+    _, voice_result = cli(
+        "voice", "--wav", str(voice_wav), "--session-id", "live-voice-cli", env_extra=voice_env
+    )
+    assert voice_result["ok"], voice_result
+    assert voice_result["transcript"] == "小飞，播放 星际穿越", voice_result
+    assert voice_result["voice"]["backend"] == "command", voice_result
+    assert voice_result["response"] == "已在 Kodi 播放星际穿越", voice_result
+    voice_media = next(item for item in voice_result["results"] if item["tool"] == "media.search_play")
+    assert voice_media["result"]["status"] == "playing", voice_media
+    assert voice_media["result"]["playback"]["title"] == "星际穿越", voice_media
+
+    bad_wav = STATE / "bad-voice.wav"
+    bad_wav.write_bytes(b"not a wav")
+    bad_cli, bad_result = cli(
+        "voice", "--wav", str(bad_wav), "--session-id", "live-voice-bad", env_extra=voice_env, check=False
+    )
+    assert bad_cli.returncode == 1 and bad_result["error"]["code"] == "INVALID_ARGUMENT", bad_result
+
+    # Web Remote /api/voice accepts the same raw WAV and runs the voice pipeline.
+    voice_status, voice_raw = web_request(
+        "POST", "/api/voice?session_id=live-web-voice", voice_payload, {"Content-Type": "audio/wav"}
+    )
+    assert voice_status == 200, voice_raw
+    web_voice = json.loads(voice_raw)
+    assert web_voice["ok"], web_voice
+    assert web_voice["transcript"] == "小飞，打开 Kodi", web_voice
+    assert web_voice["response"] == "已打开 Kodi", web_voice
+    web_notify = next(item for item in web_voice["results"] if item["tool"] == "ui.notify")
+    assert web_notify["result"]["spoke"] is True, web_voice
+    assert jellyfin_key not in voice_raw.decode("utf-8") and "api_key" not in voice_raw.decode("utf-8")
+
     lines = audit.read_text().splitlines()[previous:]
     events = [json.loads(line) for line in lines]
+    new_audit_text = "\n".join(lines)
+    assert jellyfin_key not in new_audit_text, "Jellyfin API key leaked into audit log"
+    assert "api_key" not in new_audit_text, "api_key query leaked into audit log"
     assert any(event["event"] == "input.received" for event in events)
+    assert any(
+        event["event"] == "input.received" and event.get("args_redacted", {}).get("source") == "voice"
+        for event in events
+    ), "voice source audit event missing"
+    tts_events = [
+        event for event in events
+        if event["event"] == "feedback.tts" and event.get("args_redacted", {}).get("spoke") is True
+    ]
+    assert tts_events, "feedback.tts audit event with spoke=True missing"
     completed = {
         event["tool"] for event in events
         if event["event"] == "tool.result" and event.get("result_status") == "ok"
@@ -177,9 +343,38 @@ def main() -> None:
         "iptv_playback_position_sec": channel_position,
         "volume_readback": 37, "r2_fail_closed": True, "pause_speed": 0, "resume_speed": 1,
         "notification": notification["result"], "observation": observed["result"],
-        "mcp": mcp, "new_audit_events": len(events), "audit_path": str(audit),
+        "mcp": mcp,
+        "jellyfin": {
+            "playback": jellyfin_result["playback"],
+            "position_sec": jellyfin_position,
+            "stream_redacted": stream_redacted,
+            "library_titles": [item["title"] for item in jellyfin_library],
+            "redaction_ok": True,
+        },
+        "tts": {
+            "backend": tts_info["backend"], "artifact": tts_info["artifact"],
+            "bytes": tts_info["bytes"], "played": tts_info["played"],
+            "espeak_version": (espeak_version.stdout or espeak_version.stderr).strip(),
+            "auto_notify_spoke": auto_notify["result"]["spoke"],
+            "web_voice_spoke": web_notify["result"]["spoke"],
+        },
+        "voice_cli": {
+            "transcript": voice_result["transcript"],
+            "response": voice_result["response"],
+            "voice": voice_result["voice"],
+            "played_title": voice_media["result"]["playback"]["title"],
+            "invalid_wav_code": bad_result["error"]["code"],
+        },
+        "voice_web": {
+            "transcript": web_voice["transcript"], "response": web_voice["response"],
+            "spoke": web_notify["result"]["spoke"],
+        },
+        "new_audit_events": len(events), "audit_path": str(audit),
+        "audit_redaction_ok": True,
     }
-    (STATE / "acceptance.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n")
+    serialized = json.dumps(evidence, ensure_ascii=False)
+    assert jellyfin_key not in serialized, "API key leaked into acceptance evidence"
+    (STATE / "acceptance.json").write_text(serialized + "\n")
     print(json.dumps(evidence, ensure_ascii=False, indent=2))
 
 

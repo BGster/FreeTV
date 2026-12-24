@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -13,9 +14,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .jellyfin import JellyfinClient, JellyfinItem, JellyfinUnavailable
 from .m3u import parse_m3u
 from .transport import DeviceTransport, TransportError
 from .util import utc_iso
+from .voice import TtsConfig, safe_artifact_name, synthesize_speech
 
 _MEDIA_SUFFIXES = {".avi", ".flac", ".m4a", ".mkv", ".mov", ".mp3", ".mp4", ".webm"}
 _DEFAULT_MEDIA_DIR = Path("/var/lib/freetv/media")
@@ -42,6 +45,9 @@ class LinuxDeviceTransport(DeviceTransport):
         media_dirs: Sequence[Path] | None = None,
         iptv_playlist: Path | Sequence[Path] | None = None,
         iptv_dir: Path | None = _DEFAULT_IPTV_DIR,
+        jellyfin: JellyfinClient | None = None,
+        state_dir: Path | None = None,
+        tts: TtsConfig | None = None,
     ) -> None:
         self.kodi_url = kodi_url
         roots = list(media_dirs) if media_dirs is not None else ([media_dir] if media_dir is not None else [_DEFAULT_MEDIA_DIR])
@@ -51,6 +57,11 @@ class LinuxDeviceTransport(DeviceTransport):
             else list(iptv_playlist or [])
         )
         self.iptv_dir = iptv_dir
+        self.jellyfin = jellyfin
+        self.state_dir = state_dir
+        self.tts = tts if tts is not None else TtsConfig.from_env()
+        base = Path(state_dir) if state_dir is not None else Path(tempfile.gettempdir()) / "freetv-state"
+        self.tts_dir = base / "tts"
         self._request_id = 0
 
     @staticmethod
@@ -130,22 +141,55 @@ class LinuxDeviceTransport(DeviceTransport):
         entries.sort(key=lambda entry: (entry.title.casefold(), entry.location))
         return entries
 
-    def _entries(self, provider: str) -> list[_Entry]:
-        if provider not in {"auto", "local", "iptv"}:
+    def _jellyfin_entries(self, query: str, *, explicit: bool) -> list[_Entry]:
+        client = self.jellyfin
+        if client is None or not client.configured:
+            if explicit:
+                raise TransportError("Jellyfin is not configured", "UNAVAILABLE")
+            return []
+        try:
+            items = client.search(query, limit=20)
+        except JellyfinUnavailable as error:
+            if explicit:
+                raise TransportError(str(error), "UNAVAILABLE") from None
+            return []
+        return [
+            _Entry("jellyfin", item.title, item.subtitle, item.location, item.aliases)
+            for item in items
+        ]
+
+    def _jellyfin_library(self) -> list[JellyfinItem]:
+        client = self.jellyfin
+        if client is None or not client.configured:
+            return []
+        try:
+            return client.list(limit=50)
+        except JellyfinUnavailable:
+            return []
+
+    def _entries(self, provider: str, query: str = "") -> list[_Entry]:
+        if provider not in {"auto", "local", "iptv", "jellyfin"}:
             raise TransportError("media provider is not supported", "POLICY_BLOCKED")
         entries: list[_Entry] = []
         if provider in {"auto", "local"}:
             entries.extend(self._media_entries())
         if provider in {"auto", "iptv"}:
             entries.extend(self._iptv_entries())
+        if provider in {"auto", "jellyfin"}:
+            entries.extend(self._jellyfin_entries(query, explicit=provider == "jellyfin"))
         return entries
 
     def library(self) -> dict[str, Any]:
         media = self._media_entries()
         channels = self._iptv_entries()
+        jellyfin = self._jellyfin_library()
         return {
             "media": [{"title": item.title, "subtitle": item.subtitle, "provider": item.provider} for item in media[:500]],
             "channels": [{"title": item.title, "subtitle": item.subtitle, "provider": item.provider} for item in channels[:500]],
+            "jellyfin": [
+                {"title": item.title, "subtitle": item.subtitle, "provider": "jellyfin"}
+                for item in jellyfin[:500]
+            ],
         }
 
     def launch(self, app_id: str, route: str) -> dict[str, Any]:
@@ -193,16 +237,25 @@ class LinuxDeviceTransport(DeviceTransport):
             query == LinuxDeviceTransport._normalize(alias) for alias in entry.aliases
         )
 
+    @staticmethod
+    def _same_media(selected_location: str, actual_file: Any) -> bool:
+        if not isinstance(actual_file, str):
+            return False
+        if actual_file == selected_location:
+            return True
+        return actual_file.split("?", 1)[0] == selected_location.split("?", 1)[0]
+
     def search_play(
         self, query: str, provider: str, selection_index: int | None, autoplay: bool
     ) -> dict[str, Any]:
         normalized = self._normalize(query)
         if not normalized:
             raise TransportError("query has no searchable characters", "INVALID_ARGUMENT")
-        entries = self._entries(provider)
+        entries = self._entries(provider, query)
         matches = [
             entry for entry in entries
-            if any(normalized in self._normalize(term) for term in (entry.title, *entry.aliases))
+            if entry.provider == "jellyfin"
+            or any(normalized in self._normalize(term) for term in (entry.title, *entry.aliases))
         ]
         if not matches:
             raise TransportError(f"no {provider} media matches {query!r}", "NOT_FOUND")
@@ -219,7 +272,7 @@ class LinuxDeviceTransport(DeviceTransport):
             if len(providers) == 1:
                 output_provider = next(iter(providers))
             else:
-                output_provider = provider if provider in {"local", "iptv"} else "auto"
+                output_provider = provider if provider in {"local", "iptv", "jellyfin"} else "auto"
             return {
                 "provider": output_provider, "query": query, "status": "candidates_required",
                 "candidates": [
@@ -236,7 +289,7 @@ class LinuxDeviceTransport(DeviceTransport):
                 item = self._rpc("Player.GetItem", {
                     "playerid": players[0]["playerid"], "properties": ["file"],
                 }).get("item", {})
-                if item.get("file") == selected.location:
+                if self._same_media(selected.location, item.get("file")):
                     break
             time.sleep(0.1)
         if not players:
@@ -257,11 +310,33 @@ class LinuxDeviceTransport(DeviceTransport):
             "stream": stream, "muted": current["muted"],
         }
 
+    def _speak(self, text: str, message_id: str) -> dict[str, Any]:
+        name = safe_artifact_name(message_id)
+        out_path = self.tts_dir / f"{name}.wav"
+        result = synthesize_speech(text, out_path, self.tts)
+        return {
+            "spoke": result.spoke,
+            "backend": result.backend,
+            "artifact": f"tts/{name}.wav" if result.spoke else "",
+            "bytes": result.bytes,
+            "played": result.played,
+        }
+
     def notify(self, text: str, speak: bool, kind: str, duration_ms: int, message_id: str) -> dict[str, Any]:
         self._rpc("GUI.ShowNotification", {
             "title": "小飞", "message": text, "displaytime": duration_ms,
         })
-        return {"delivered": True, "kind": kind, "spoke": False, "sink": "kodi", "message_id": message_id}
+        output: dict[str, Any] = {
+            "delivered": True, "kind": kind, "spoke": False, "sink": "kodi", "message_id": message_id,
+        }
+        if speak:
+            tts = self._speak(text, message_id)
+            output["spoke"] = tts["spoke"]
+            output["tts"] = {
+                "backend": tts["backend"], "artifact": tts["artifact"],
+                "bytes": tts["bytes"], "played": tts["played"],
+            }
+        return output
 
     def observe(self, detail: str, max_nodes: int) -> dict[str, Any]:
         self._rpc("JSONRPC.Ping")

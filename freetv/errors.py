@@ -15,6 +15,7 @@ _MESSAGES = {
     "TIMEOUT": "操作超时，请稍后重试。",
     "INTERNAL": "内部错误，请稍后重试。",
     "UNSUPPORTED_BACKEND": "当前设备后端不支持这个操作。",
+    "UNAVAILABLE": "当前服务不可用，请稍后重试。",
 }
 
 
