@@ -31,6 +31,7 @@ Linux VM TV 首版（`linux-vm-tv`）只扫描固定目录中的演示文件，P
 
 ## 证据与 commit
 
+- 实现 commit：`2ffe317719d31b27a165169ed717c50a1db59ed0`（branch `feature/linux-media-and-orca`，基于 `develop` `9eb8ed7`）。
 - Host 测试：`python3 -m unittest discover -s tests` → `Ran 70 tests in 21.533s / OK`，覆盖既有 Android/Stage 0 回归、Linux 首版、M3U/多目录媒体、候选多轮选择、Orca Planner（`tests/fake_orca.py`）、MCP stdio 与 Web 媒体库 API。
 - Host 静态检查：`python3 -m compileall -q freetv tests`、全部 Linux shell `bash -n` 通过（ruff 在宿主未安装，使用 py_compile 兜底）。
 - 真实 VM 验收：`FREETV_EVIDENCE_DIR=/private/var/folders/0j/f3m673v518s6c7_sgrfwftd40000gn/T/opencode/freetv-linux-media-evidence ./scripts/linux-vm-acceptance.sh` → `acceptance_exit=0`。证据目录含 `guest-acceptance.json`、`host-acceptance.json`、`host-kodi-ping.json`、`host-web-library.json`、`host-web-iptv-play.json`、`host-web-command.json`、`host-web-status.json`、`host-web-audit.json`、`service-journal.log`、`vm-versions.txt`、`web-ready.json`。
