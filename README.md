@@ -41,6 +41,7 @@ python3 -m freetv --state-dir /tmp/freetv-stage0-demo demo --wake-key enter
 
 - 项目目标与阶段：[`docs/goals.md`](docs/goals.md)
 - 研发工作流程：[`docs/workflow.md`](docs/workflow.md)
+- 豆包语音输入法安装与验证边界：[`docs/runbooks/doubao-ime.md`](docs/runbooks/doubao-ime.md)
 - 最小化 Agent 运行时设计（阶段 0 AVD 闭环）：[`docs/design/agent-runtime.md`](docs/design/agent-runtime.md)
 - Tool 系统设计（阶段 0 最小 5 工具 + 按需候选）：[`docs/design/tools.md`](docs/design/tools.md)
 - 游戏方向说明（非重点、最小开发）：[`docs/design/gaming.md`](docs/design/gaming.md)
