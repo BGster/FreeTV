@@ -6,20 +6,21 @@ FreeTV 是一个高自由度、高易用性、高兼容性的开源 **AI TV 系�
 - **高易用性**：一条命令创建并验收 VM；中文文本、CLI、MCP 和 Web Remote 共用同一运行时。
 - **高兼容性**：只保留 Planner、Tool Gateway、DeviceTransport 三个真实扩展点。
 
-## 当前重点（2026-12-24 Linux VM 首版）
+## 当前重点（2026-12-25 真实媒体源 + Orca Planner）
 
 - **真实 TV 底座**：Ubuntu 24.04 arm64 VM + Kodi + Xvfb/软件 GL，生成真实本地演示媒体，不用 mock 冒充播放。
-- **最小 AI 闭环**：「小飞」离线中文 Planner → 五工具 Gateway → Kodi/本地媒体 → 可观察状态 + JSONL 审计。
-- **五工具与三种入口**：`app.launch`、`media.search_play`、`device.set_volume`、`ui.notify`、`screen.observe`；CLI、MCP stdio、手机尺寸 Web Remote。
+- **真实媒体源**：本地媒体库支持多目录递归（`FREETV_MEDIA_DIRS`），IPTV 支持 M3U/M3U8（`FREETV_IPTV_PLAYLIST` 及默认 `/var/lib/freetv/iptv/*.m3u`），随仓库提供离线 sample M3U；模糊匹配返回候选并支持 `第二个` 多轮选择。
+- **最小 AI 闭环**：默认离线确定性「小飞」中文 Planner，也可切 `--planner orca` 接入 Orca/OpenCode 一次性规划器与只读 MCP stdio，失败自动回退 `scripted`。
+- **五工具与三种入口**：`app.launch`、`media.search_play`、`device.set_volume`、`ui.notify`、`screen.observe`；CLI、MCP stdio、手机尺寸 Web Remote（含媒体库/IPTV 浏览与一键播放）。
 - **本地安全边界**：R0/R1 自动，R2 本机终端确认，R3 拒绝，R4 永久禁止；没有任意 shell/root/任意路径工具。
 - **Android 归档保留**：既有 Demo、ADB/Intent、AVD 脚本和测试不变，作为第二后端而非当前主线。
 
 ```mermaid
 flowchart LR
-    U[中文文本 / Web Remote / MCP] --> P[离线 scripted Planner]
+    U[中文文本 / Web Remote / MCP] --> P[scripted 或可选 Orca Planner]
     P --> G[五工具 Gateway + Policy + Audit]
     G --> L[Linux DeviceTransport]
-    L --> K[Kodi / mpv / 本地媒体]
+    L --> K[Kodi / mpv / 本地媒体库 / IPTV M3U]
     G -.归档保留.-> A[Android ADB / Intent]
 ```
 
@@ -46,11 +47,14 @@ VM 内也可直接使用 CLI：
 ```bash
 limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/freetv run --text '小飞，打开 Kodi'
 limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/freetv run --text '播放 流浪地球'
+limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/freetv run --text '播放 CCTV-1'
+limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/freetv run --text '播放 流浪'
+limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/freetv run --text '第二个'
 limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/freetv run --text '音量调到 37'
 limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/freetv run --text '现在播放状态'
 ```
 
-完整 provision、R2 确认、MCP、验收证据和故障排查见 [Linux VM 运行手册](docs/runbooks/linux-vm-tv.md)。工单见 [`ledger/tickets/linux-vm-tv.md`](ledger/tickets/linux-vm-tv.md)。
+完整 provision、媒体库/IPTV 配置、Orca Planner、R2 确认、MCP、验收证据和故障排查见 [Linux VM 运行手册](docs/runbooks/linux-vm-tv.md)。当前工单见 [`ledger/tickets/linux-media-and-orca.md`](ledger/tickets/linux-media-and-orca.md)，首版记录见 [`ledger/tickets/linux-vm-tv.md`](ledger/tickets/linux-vm-tv.md)。
 
 ## Android 第二后端（归档）
 
@@ -74,4 +78,4 @@ Android 运行与 AVD 证据见 [Stage 0 运行手册](docs/runbooks/stage0-demo
 
 ## 状态
 
-Linux VM 首版的实现与最新验证状态以 [`ledger/tickets/linux-vm-tv.md`](ledger/tickets/linux-vm-tv.md) 为准。当前缺口包括在线影视/IPTV/Jellyfin、语音、Orca Planner、GPU 硬解和真实硬件适配；首版 Web/MCP 是 loopback 单用户入口，不是带认证的公网服务。
+Linux VM 的实现与最新验证状态以 [`ledger/tickets/linux-media-and-orca.md`](ledger/tickets/linux-media-and-orca.md) 为准。当前缺口包括 Jellyfin/Emby 接入、在线影视搜索、语音 ASR/TTS、账号体系、GPU 硬解和真实硬件适配；Web/MCP 是 loopback 单用户入口，不是带认证的公网服务。

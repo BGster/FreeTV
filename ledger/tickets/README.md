@@ -4,6 +4,7 @@
 
 | feature | 标题 | 状态 | 最近更新 |
 | --- | --- | --- | --- |
+| [`linux-media-and-orca`](linux-media-and-orca.md) | Linux VM 真实媒体源（本地库 + IPTV M3U）与 Orca MCP Planner | 完成（真实 Lima/Kodi 验收通过；host 70 测试通过；待协调人集成） | 2026-12-25 |
 | [`linux-vm-tv`](linux-vm-tv.md) | Linux VM 开源 AI TV 系统首版 | 完成（真实 Lima/Kodi 验收通过；host 46 测试通过；待协调人集成） | 2026-12-24 |
 | [`doubao-voice-ime`](doubao-voice-ime.md) | FreeTV 豆包语音输入法自动安装 | 已完成（AVD 实测通过；实体 TV 待验收） | 2026-12-24 |
 | [`stage0-avd-verification`](stage0-avd-verification.md) | 阶段 0 Android TV AVD 实测补缺 | 完成（API 36 TV AVD/APK 实测通过；host 22 测试通过；实体设备未验收） | 2026-12-22 |

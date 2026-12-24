@@ -95,6 +95,18 @@ def main() -> None:
         playback_position = player_position(player["playerid"])
     assert playback_position >= 1, "Kodi playback did not advance"
 
+    _, ambiguous = cli("run", "--text", "小飞，播放流浪", "--session-id", "live-acceptance-ambig")
+    assert ambiguous["ok"], ambiguous
+    ambiguous_media = next(item for item in ambiguous["results"] if item["tool"] == "media.search_play")
+    assert ambiguous_media["result"]["status"] == "candidates_required", ambiguous_media
+    assert len(ambiguous_media["result"]["candidates"]) >= 2, ambiguous_media
+    expected_title = ambiguous_media["result"]["candidates"][1]["title"]
+    _, selected = cli("run", "--text", "第二个", "--session-id", "live-acceptance-ambig")
+    assert selected["ok"], selected
+    selected_media = next(item for item in selected["results"] if item["tool"] == "media.search_play")
+    assert selected_media["result"]["status"] == "playing", selected_media
+    assert selected_media["result"]["playback"]["title"] == expected_title, selected_media
+
     _, volume = cli("call", "device.set_volume", "--args", '{"volume":37}', "--session-id", "live-acceptance")
     assert volume["ok"] and volume["result"]["volume"] == 37, volume
     assert rpc("Application.GetProperties", {"properties": ["volume"]})["volume"] == 37
@@ -122,6 +134,21 @@ def main() -> None:
         time.sleep(0.2)
     assert player_speed(player["playerid"]) == 1, "Kodi did not resume"
 
+    _, channel = cli("run", "--text", "小飞，播放 CCTV-1", "--session-id", "live-acceptance")
+    assert channel["ok"], channel
+    channel_media = next(item for item in channel["results"] if item["tool"] == "media.search_play")
+    assert channel_media["result"]["status"] == "playing", channel_media
+    assert channel_media["result"]["provider"] == "iptv", channel_media
+    assert channel_media["result"]["playback"]["title"] == "CCTV-1 综合", channel_media
+    channel_player = active_player()
+    assert player_speed(channel_player["playerid"]) == 1
+    deadline = time.monotonic() + 10
+    channel_position = player_position(channel_player["playerid"])
+    while channel_position < 1 and time.monotonic() < deadline:
+        time.sleep(0.2)
+        channel_position = player_position(channel_player["playerid"])
+    assert channel_position >= 1, "IPTV channel playback did not advance"
+
     _, notification = cli(
         "call", "ui.notify", "--args", '{"text":"FreeTV VM 验收通过","kind":"toast","speak":false}',
         "--session-id", "live-acceptance",
@@ -144,6 +171,10 @@ def main() -> None:
     evidence = {
         "ok": True, "kodi": kodi, "playback": media["result"]["playback"],
         "playback_position_sec": playback_position,
+        "ambiguous_candidates": ambiguous_media["result"]["candidates"],
+        "ambiguous_selected": selected_media["result"]["playback"],
+        "iptv_channel": channel_media["result"]["playback"],
+        "iptv_playback_position_sec": channel_position,
         "volume_readback": 37, "r2_fail_closed": True, "pause_speed": 0, "resume_speed": 1,
         "notification": notification["result"], "observation": observed["result"],
         "mcp": mcp, "new_audit_events": len(events), "audit_path": str(audit),

@@ -1,9 +1,18 @@
-"""Deterministic Chinese Stage 0 planner; there is no LLM or cloud fallback."""
+"""Deterministic Chinese Stage 0 planner used directly and as an offline fallback."""
 
 from __future__ import annotations
 
 import re
 from typing import Any
+
+from .errors import user_message_for_error
+
+
+class PlannerError(RuntimeError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.user_message = user_message_for_error(code)
 
 
 _SEARCH = re.compile(r"(?:打开|启动)\s*(?:B\s*站|bilibili|mock_bilibili)\s*(?:搜|搜索)\s*(?P<query>.+)$", re.IGNORECASE)
