@@ -33,8 +33,8 @@
     {
       "id": "media.search_play",
       "version": "1.0.0",
-      "title": "搜索并播放本地媒体与 IPTV 频道",
-      "description": "只搜索固定本地媒体目录和已配置 M3U 播放列表；唯一或精确匹配可播放，多候选返回序号，实际播放由 Kodi 完成。",
+      "title": "搜索并播放本地媒体、IPTV 频道与 Jellyfin 媒体",
+      "description": "搜索固定本地媒体目录、已配置 M3U 播放列表和可选的 Jellyfin 媒体服务器；唯一或精确匹配可播放，多候选返回序号，实际播放由 Kodi 完成。",
       "risk": "R1",
       "permissions": ["media.play"],
       "confirmation": "auto",
@@ -47,7 +47,7 @@
         "type": "object", "required": ["query"], "additionalProperties": false,
         "properties": {
           "query": {"type": "string", "minLength": 1, "maxLength": 80},
-          "provider": {"type": "string", "enum": ["auto", "local", "iptv"], "default": "auto"},
+          "provider": {"type": "string", "enum": ["auto", "local", "iptv", "jellyfin"], "default": "auto"},
           "selection_index": {"type": "integer", "minimum": 1, "maximum": 20},
           "autoplay": {"type": "boolean", "default": true}
         }
@@ -101,8 +101,8 @@
     {
       "id": "ui.notify",
       "version": "1.0.0",
-      "title": "Kodi 通知",
-      "description": "通过 Kodi GUI.ShowNotification 显示小飞反馈；首版不承诺中文 TTS。",
+      "title": "Kodi 通知与本地语音反馈",
+      "description": "通过 Kodi GUI.ShowNotification 显示小飞反馈；speak=true 时尝试用本机离线 TTS（espeak-ng 或配置的命令）合成 WAV 并在可用时通过 aplay 播放。",
       "risk": "R1", "permissions": ["ui.notify", "audio.speak"], "confirmation": "auto", "timeout_ms": 5000,
       "idempotent": false, "cost": {"cpu_ms": 50, "io": "local"}, "backends": ["linux"], "handler": "notify",
       "input_schema": {
@@ -118,7 +118,11 @@
         "type": "object", "required": ["delivered", "kind", "spoke", "sink", "message_id"], "additionalProperties": false,
         "properties": {
           "delivered": {"type": "boolean"}, "kind": {"type": "string", "enum": ["toast", "card", "log"]},
-          "spoke": {"type": "boolean"}, "sink": {"type": "string", "enum": ["kodi", "host-log"]}, "message_id": {"type": "string"}
+          "spoke": {"type": "boolean"}, "sink": {"type": "string", "enum": ["kodi", "host-log"]}, "message_id": {"type": "string"},
+          "tts": {"type": "object", "additionalProperties": false, "properties": {
+            "backend": {"type": "string"}, "artifact": {"type": "string"},
+            "bytes": {"type": "integer", "minimum": 0}, "played": {"type": "boolean"}
+          }}
         }
       }
     },

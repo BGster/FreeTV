@@ -10,7 +10,7 @@ mountpoint -q "$REPO" || { echo "repository is not mounted at $REPO" >&2; exit 1
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
-  alsa-utils ca-certificates curl dbus-x11 ffmpeg kodi libgl1-mesa-dri mpv \
+  alsa-utils ca-certificates curl dbus-x11 espeak-ng ffmpeg kodi libgl1-mesa-dri mpv \
   python3 xauth xvfb
 if apt-cache show kodi-webinterface-chorus2 >/dev/null 2>&1; then
   apt-get install -y --no-install-recommends kodi-webinterface-chorus2
@@ -64,7 +64,26 @@ install -d /opt/freetv/bin
 cat >/opt/freetv/bin/freetv <<'EOF'
 #!/bin/sh
 export PYTHONPATH=/tmp/freetv FREETV_MEDIA_DIR=/var/lib/freetv/media
+if [ -r /etc/freetv/freetv.env ]; then
+  set -a
+  . /etc/freetv/freetv.env
+  set +a
+fi
 exec python3 -m freetv --backend linux --state-dir /var/lib/freetv/state "$@"
 EOF
 chmod 0755 /opt/freetv/bin/freetv
+mkdir -p /etc/freetv
+if [[ ! -f /etc/freetv/freetv.env ]]; then
+  JELLYFIN_KEY=$(python3 -c 'import secrets; print(secrets.token_hex(16))')
+  cat >/etc/freetv/freetv.env <<EOF
+FREETV_JELLYFIN_URL=http://127.0.0.1:8096
+FREETV_JELLYFIN_API_KEY=$JELLYFIN_KEY
+FREETV_ASR_BACKEND=command
+FREETV_ASR_COMMAND="python3 /tmp/freetv/tests/fake_asr.py"
+FREETV_TTS_BACKEND=auto
+EOF
+  unset JELLYFIN_KEY
+  chown root:freetv /etc/freetv/freetv.env
+  chmod 0640 /etc/freetv/freetv.env
+fi
 systemctl daemon-reload

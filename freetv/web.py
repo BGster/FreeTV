@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import json
 import threading
 from collections import deque
@@ -10,9 +12,11 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
+from .errors import user_message_for_error
 from .gateway import ToolGateway
 from .linux_planner import LinuxScriptedPlanner
 from .session import Stage0Session
+from .voice import MAX_WAV_BYTES, VoiceError, VoicePipeline
 
 
 class WebRemote:
@@ -56,6 +60,15 @@ class WebRemote:
                 self.history.append(result)
         return result
 
+    def voice(self, wav: bytes | bytearray, session_id: Any = "web-voice") -> dict[str, Any]:
+        if not isinstance(session_id, str) or not session_id or len(session_id) > 100:
+            raise ValueError("invalid session_id")
+        with self.lock:
+            pipeline = VoicePipeline(self.session, work_dir=self.audit_path.parent / "voice")
+            result = pipeline.run(wav, session_id=session_id)
+            self.history.append(result)
+        return result
+
     def status(self) -> dict[str, Any]:
         result = self.call("screen.observe", {"detail": "summary"}, session_id="web-status", record=False)
         result["observation"] = result.pop("result")
@@ -73,6 +86,7 @@ class WebRemote:
             "ok": True,
             "media": items.get("media", []),
             "channels": items.get("channels", []),
+            "jellyfin": items.get("jellyfin", []),
         }
 
     def audit(self, limit: int) -> list[dict[str, Any]]:
@@ -144,13 +158,72 @@ class RemoteHandler(BaseHTTPRequestHandler):
         else:
             self._error("not found", 404)
 
+    def _raw_body(self, limit: int) -> bytes:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            raise ValueError("invalid Content-Length") from None
+        if length <= 0 or length > limit:
+            raise VoiceError(f"audio payload must be between 1 and {limit} bytes", "INVALID_ARGUMENT")
+        return self.rfile.read(length)
+
+    def _voice_payload(self, path: Any) -> tuple[bytes, str]:
+        query_session = parse_qs(path.query).get("session_id", [None])[0]
+        content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if content_type == "application/json":
+            raw = self._raw_body(MAX_WAV_BYTES * 2 + 4096)
+            try:
+                payload = json.loads(raw)
+            except ValueError:
+                raise VoiceError("JSON body is invalid", "INVALID_ARGUMENT") from None
+            if not isinstance(payload, dict):
+                raise VoiceError("JSON body must be an object", "INVALID_ARGUMENT")
+            encoded = payload.get("wav_base64", payload.get("audio_base64"))
+            if not isinstance(encoded, str) or not encoded.strip():
+                raise VoiceError("wav_base64 is required", "INVALID_ARGUMENT")
+            if encoded.startswith("data:") and "," in encoded:
+                encoded = encoded.split(",", 1)[1]
+            try:
+                wav = base64.b64decode(encoded, validate=True)
+            except (binascii.Error, ValueError):
+                raise VoiceError("wav_base64 is not valid base64", "INVALID_ARGUMENT") from None
+            session_id = payload.get("session_id") or query_session or "web-voice"
+        else:
+            wav = self._raw_body(MAX_WAV_BYTES)
+            session_id = query_session or "web-voice"
+        if not isinstance(session_id, str):
+            raise ValueError("invalid session_id")
+        return wav, session_id
+
+    def _handle_voice(self, path: Any) -> None:
+        try:
+            wav, session_id = self._voice_payload(path)
+            result = self.remote.voice(wav, session_id)
+            self._json(result)
+        except VoiceError as error:
+            status = 413 if "exceeds" in str(error) or "between 1 and" in str(error) else (
+                503 if error.code == "UNAVAILABLE" else 504 if error.code == "TIMEOUT" else 400
+            )
+            self._json({
+                "ok": False,
+                "error": {
+                    "code": error.code, "message": str(error),
+                    "user_message": user_message_for_error(error.code),
+                },
+            }, status)
+        except ValueError as error:
+            self._error(str(error))
+
     def do_POST(self) -> None:
+        path = urlsplit(self.path)
+        if path.path == "/api/voice":
+            self._handle_voice(path)
+            return
         try:
             payload = self._payload()
-            path = urlsplit(self.path).path
-            if path == "/api/command":
+            if path.path == "/api/command":
                 result = self.remote.command(payload.get("text"), payload.get("session_id", "web"))
-            elif path == "/api/tool":
+            elif path.path == "/api/tool":
                 result = self.remote.call(
                     payload.get("tool"), payload.get("arguments"), payload.get("session_id", "web")
                 )

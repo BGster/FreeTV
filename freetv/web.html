@@ -45,6 +45,15 @@ pre { margin:0; max-height:260px; overflow:auto; white-space:pre-wrap; word-brea
 </div>
 </section>
 <section>
+<h2>离线语音（WAV）</h2>
+<div class="row"><input id="wavFile" type="file" accept="audio/wav,.wav"></div>
+<div class="row">
+<button id="sendWav">发送 WAV</button>
+<button id="holdTalk" class="secondary">按住说话（上传 WAV）</button>
+</div>
+<div id="voiceHint" class="library-label">选择 WAV 文件上传，或按住按钮录音后松开发送（需要浏览器麦克风权限）。</div>
+</section>
+<section>
 <h2>媒体库与 IPTV 频道</h2>
 <div id="library" class="library-grid">正在加载…</div>
 </section>
@@ -140,6 +149,7 @@ async function loadLibrary() {
     container.textContent = "";
     renderLibrary(data.media || [], "本地媒体", container);
     renderLibrary(data.channels || [], "IPTV 频道", container);
+    renderLibrary(data.jellyfin || [], "Jellyfin", container);
   } catch (error) { $("library").textContent = "加载失败：" + error.message; }
 }
 async function command(text) {
@@ -172,6 +182,79 @@ $("setVolume").onclick = async () => {
   await refresh(false);
 };
 $("refresh").onclick = () => { refresh(); };
+async function sendWavBlob(blob) {
+  showResponse("正在识别语音…");
+  try {
+    const response = await fetch("/api/voice?session_id=" + encodeURIComponent(sessionId), {
+      method: "POST", headers: { "Content-Type": "audio/wav" }, body: blob,
+    });
+    const result = await response.json();
+    const prefix = result.transcript ? "识别：" + result.transcript + "\n" : "";
+    showResponse(prefix + describe(result));
+  } catch (error) { showResponse("连接失败：" + error.message); }
+  await refresh(false);
+}
+$("sendWav").onclick = async () => {
+  const file = $("wavFile").files && $("wavFile").files[0];
+  if (!file) return showResponse("请先选择或录制 WAV 文件");
+  await sendWavBlob(file);
+};
+let recorder = null;
+const holdButton = $("holdTalk");
+function encodeWav(chunks, sampleRate) {
+  let length = 0;
+  chunks.forEach(chunk => { length += chunk.length; });
+  const buffer = new ArrayBuffer(44 + length * 2);
+  const view = new DataView(buffer);
+  const writeString = (offset, text) => { for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i)); };
+  writeString(0, "RIFF"); view.setUint32(4, 36 + length * 2, true); writeString(8, "WAVE");
+  writeString(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  writeString(36, "data"); view.setUint32(40, length * 2, true);
+  let offset = 44;
+  chunks.forEach(chunk => {
+    for (let i = 0; i < chunk.length; i++) {
+      const sample = Math.max(-1, Math.min(1, chunk[i]));
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+      offset += 2;
+    }
+  });
+  return new Blob([view], { type: "audio/wav" });
+}
+async function startTalk() {
+  const Context = window.AudioContext || window.webkitAudioContext;
+  if (!navigator.mediaDevices || !Context) return showResponse("当前浏览器不支持录音，请改用 WAV 文件上传");
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  const context = new Context();
+  const source = context.createMediaStreamSource(stream);
+  const processor = context.createScriptProcessor(4096, 1, 1);
+  const chunks = [];
+  processor.onaudioprocess = event => { chunks.push(new Float32Array(event.inputBuffer.getChannelData(0))); };
+  source.connect(processor);
+  processor.connect(context.destination);
+  recorder = { stream, context, source, processor, chunks, sampleRate: context.sampleRate };
+  holdButton.textContent = "松开结束录音";
+}
+async function stopTalk() {
+  if (!recorder) return;
+  const active = recorder;
+  recorder = null;
+  holdButton.textContent = "按住说话（上传 WAV）";
+  active.processor.disconnect();
+  active.source.disconnect();
+  active.stream.getTracks().forEach(track => track.stop());
+  const wav = encodeWav(active.chunks, active.sampleRate);
+  await active.context.close();
+  if (wav.size <= 44) return showResponse("没有录到音频，请按住按钮说话后再松开");
+  await sendWavBlob(wav);
+}
+holdButton.addEventListener("pointerdown", event => {
+  event.preventDefault();
+  startTalk().catch(error => showResponse("录音失败：" + error.message));
+});
+holdButton.addEventListener("pointerup", event => { event.preventDefault(); stopTalk(); });
+holdButton.addEventListener("pointercancel", () => { stopTalk(); });
 refresh().then(() => showResponse("小飞已就绪，输入指令或点击快捷遥控。"));
 loadLibrary();
 </script>

@@ -11,6 +11,7 @@ from freetv.confirmations import CONFIRM_TTL_SECONDS, ConfirmationStore
 from freetv.gateway import ToolGateway
 from freetv.linux import LinuxDeviceTransport
 from freetv.manifest import ToolManifest
+from freetv.voice import TtsConfig
 
 from tests.helpers import REQUIRED_AUDIT_FIELDS
 from tests.kodi_fake import FakeKodiServer
@@ -29,7 +30,7 @@ class LinuxGatewayTestCase(unittest.TestCase):
         for title in ("流浪地球.mp4", "流浪地球-预告.mp4", "星际穿越.mp4", "notes.txt"):
             (self.media_dir / title).write_bytes(b"synthetic test media")
         self.kodi = FakeKodiServer()
-        self.transport = LinuxDeviceTransport(self.kodi.url, self.media_dir)
+        self.transport = LinuxDeviceTransport(self.kodi.url, self.media_dir, tts=TtsConfig(backend="none"))
         self.gateway = ToolGateway(
             self.transport, self.state_dir,
             audit=AuditLog(self.state_dir / "audit.jsonl"),

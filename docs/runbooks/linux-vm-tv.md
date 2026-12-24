@@ -9,21 +9,25 @@
 | VM | Lima `freetv-linux`，Ubuntu 24.04 LTS arm64（`release-20261213`，镜像 SHA-256 固定；中大镜像下载），`vmType: vz`，4 CPU / 4 GiB / 20 GiB | 可重复创建的真实 Linux 环境 |
 | TV UI / 播放 | Kodi apt 包，Xvfb + Mesa 软件 GL | TV UI、本地媒体、音量、通知和状态 |
 | 兜底播放器 | mpv apt 包 | 白名单 `app.launch` 启动；首版主链路仍用 Kodi |
-| 媒体 | ffmpeg 生成的真实 MP4 + 可配置本地媒体库 + IPTV M3U | 离线、可重复、无版权素材依赖；支持接入真实媒体目录和频道列表 |
+| 媒体 | ffmpeg 生成的真实 MP4 + 可配置本地媒体库 + IPTV M3U + 可选 Jellyfin 薄适配 | 离线、可重复、无版权素材依赖；支持接入真实媒体目录、频道列表和局域网媒体服务器 |
+| 离线语音 | WAV 校验 + 可插拔 ASR 命令 + 本地 TTS（`espeak-ng` 或命令式 Piper 等） | 按键说话（按需上传/读取 WAV），无常驻麦克风/KWS 守护进程 |
 | 助手 | Python 3.11 标准库 + FreeTV 五工具 Gateway | 中文 Planner、Policy、审计、CLI/MCP/Web |
 
 ```mermaid
 flowchart TD
     H[macOS 宿主机浏览器 / curl] -->|127.0.0.1:8090| W[VM Web Remote]
     H -.->|127.0.0.1:8080| J[Kodi JSON-RPC]
-    C[CLI / MCP stdio] --> G[FreeTV Gateway]
+    C[CLI / MCP stdio / freetv voice --wav] --> G[FreeTV Gateway]
     W --> S[Linux Session + scripted Planner]
+    V[WAV 上传 / 本地 WAV] --> ASR[离线 ASR 命令] --> S
     S --> G
     G --> P[Policy R0-R4 + Audit]
     P --> T[Linux DeviceTransport]
     T --> J
     J --> K[Kodi on Xvfb / 软件 GL]
-    T --> M[固定目录中的本地媒体]
+    T --> M[本地媒体库 / IPTV M3U]
+    T -.->|可选| JF[Jellyfin REST + 直链 stream]
+    T --> TTS[espeak-ng / 本地 TTS] --> A[aplay 非阻塞播放]
 ```
 
 Kodi 通过 systemd 服务 `freetv-kodi.service` 运行，独立用户为 `freetv`，图形显示为 `:99`。首版没有 GPU 硬解、云端模型、任意 shell、任意文件路径或公网认证体系。
@@ -40,9 +44,9 @@ Kodi 通过 systemd 服务 `freetv-kodi.service` 运行，独立用户为 `freet
 
 1. 创建或启动 `freetv-linux`，并把当前仓库绝对路径注入挂载配置；
 2. 把仓库以 `/tmp/freetv` 挂入 VM，校验挂载后运行 `linux-vm/provision.sh`；
-3. 安装 Kodi、mpv、Xvfb、ffmpeg 与 Python，创建独立用户、配置和演示媒体；
+3. 安装 Kodi、mpv、Xvfb、ffmpeg、`espeak-ng` 与 Python，创建独立用户、配置和演示媒体；
 4. 写入 Kodi Web/JSON-RPC 与 ALSA 配置，启动 `freetv-kodi.service`；
-5. 安装 `/opt/freetv/bin/freetv` CLI 包装脚本和 `freetv-web.service`；
+5. 写入 `/etc/freetv/freetv.env`（仅首次，生成合成 Jellyfin API key；权限 0640 `root:freetv`）并安装 `/opt/freetv/bin/freetv`、`freetv-web.service`；
 6. 重启服务，检查转发端口并执行真实 guest/host 验收。
 
 资源为 4 CPU、4 GiB 内存、20 GiB 磁盘。镜像已配置 `/tmp/freetv` writable mount；provision 也显式验证此挂载，失败就停止。
@@ -53,7 +57,7 @@ Kodi 通过 systemd 服务 `freetv-kodi.service` 运行，独立用户为 `freet
 ./scripts/linux-vm-start.sh --skip-acceptance
 ```
 
-重复运行完整 start 会重复验收；apt 与 ffmpeg 媒体生成是幂等的。
+重复运行完整 start 会重复验收；apt、espeak-ng 与 ffmpeg 媒体生成是幂等的。`/etc/freetv/freetv.env` 首次创建后保留，不覆盖已有 Jellyfin key。
 
 ## 3. 状态、停止与端口
 
@@ -67,7 +71,7 @@ limactl shell --workdir /tmp freetv-linux -- systemctl status freetv-kodi --no-p
 | --- | --- | --- |
 | `http://127.0.0.1:8080/jsonrpc` | Kodi JSON-RPC | HTTP POST，首版无认证，只转发到宿主机 loopback |
 | `http://127.0.0.1:8080/` | Kodi Web UI（镜像提供 Chorus2 时） | 与 JSON-RPC 共用 Kodi Web 服务；不额外开放 8081 |
-| `http://127.0.0.1:8090/` | FreeTV Web Remote | 中文命令、候选、音量、状态与最近审计 |
+| `http://127.0.0.1:8090/` | FreeTV Web Remote | 中文命令、语音 WAV、候选、音量、状态与最近审计 |
 
 停止脚本同时停止宿主端口转发；不会删除 VM。再次启动使用上面的 start 命令。不要把这两个无认证服务直接暴露到 LAN/公网。
 
@@ -75,7 +79,7 @@ limactl shell --workdir /tmp freetv-linux -- systemctl status freetv-kodi --no-p
 
 ### Web Remote
 
-宿主机浏览器打开 <http://127.0.0.1:8090>。页面无外部 JS/CSS 资源，可用于手机尺寸浏览器；默认只绑定宿主机 loopback，因此其他设备需自行建立受控 SSH 隧道。页面会读取 `/api/library` 展示本地媒体与 IPTV 频道，点击即可一键播放；多候选时可在输入框发送序号（如 `第二个`）。
+宿主机浏览器打开 <http://127.0.0.1:8090>。页面无外部 JS/CSS 资源，可用于手机尺寸浏览器；默认只绑定宿主机 loopback，因此其他设备需自行建立受控 SSH 隧道。页面会读取 `/api/library` 展示本地媒体、IPTV 频道和 Jellyfin 媒体，点击即可一键播放；多候选时可在输入框发送序号（如 `第二个`）。页面底部提供离线语音区：可选择 WAV 文件发送，或按住按钮录音后松开（把录音编码为 WAV 上传到 `POST /api/voice`）。
 
 可尝试：
 
@@ -121,8 +125,39 @@ limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/free
 
 - **本地媒体库**：默认扫描 `/var/lib/freetv/media`；额外目录可用 `--media-dirs` 或 `FREETV_MEDIA_DIRS`（路径分隔符 `:`，支持嵌套子目录）追加，也可用 `FREETV_MEDIA_DIR` / `--media-dir` 覆盖默认根目录。支持 `.mp4/.mkv/.avi/.webm/.m4v/.mov/.mp3/.flac/.m4a`；不跟随符号链接，不接受调用方传入任意路径。provision 生成 `流浪地球.mp4`、`流浪地球-预告.mp4` 和 `星际穿越.mp4` 作为离线验收素材。
 - **IPTV M3U/M3U8**：默认读取 `/var/lib/freetv/iptv/*.m3u`（provision 安装 `linux-vm/freetv-sample.m3u` 为 `sample.m3u`，指向 VM 内本地演示文件以保证离线验收不依赖公网）。也可通过 `--iptv-playlist` 或 `FREETV_IPTV_PLAYLIST` 指定一个或多个 M3U 文件（路径分隔符 `:`）。解析 `#EXTINF` 的标题、`tvg-name`、`group-title` 以及相对/绝对流地址。
-- **搜索与多轮选择**：`media.search_play` 支持 `provider=auto|local|iptv`。精确或唯一匹配直接 `Player.Open`；模糊匹配返回结构化候选列表，下一轮发送 `第二个` / `选择 2` 触发 `selection_index=2`；`打开科幻片` 等中文命令会进入同一搜索链。
+- **搜索与多轮选择**：`media.search_play` 支持 `provider=auto|local|iptv|jellyfin`。精确或唯一匹配直接 `Player.Open`；模糊匹配返回结构化候选列表，下一轮发送 `第二个` / `选择 2` 触发 `selection_index=2`；`打开科幻片` 等中文命令会进入同一搜索链。
 - **接入公网 IPTV**：可下载 [iptv-org](https://github.com/iptv-org/iptv) 的 M3U 到 VM 或挂载路径，然后设置 `FREETV_IPTV_PLAYLIST=/path/to/playlist.m3u` 或 `--iptv-playlist`。公网频道可用性取决于上游与 VM 网络，离线验收仍使用随仓库提供的 sample M3U。
+
+### Jellyfin 薄适配（可选）
+
+`freetv/jellyfin.py` 通过标准 Jellyfin REST API 搜索媒体并生成直链 stream URL（Kodi 执行 `Player.Open`）：
+
+- 配置（环境变量或 CLI 同名参数）：`FREETV_JELLYFIN_URL`（如 `http://127.0.0.1:8096`）、`FREETV_JELLYFIN_API_KEY`（鉴权用 `X-Emby-Token`，错误与审计中自动脱敏）、可选 `FREETV_JELLYFIN_USER_ID`（改用 `/Users/{id}/Items`）。
+- 请求：`GET /Items` 或 `/Users/{userId}/Items`，带 `SearchTerm`、`IncludeItemTypes=Movie,Episode,Video,Audio`、`Recursive=true`、`Limit=20`。
+- 播放：`/Videos/{id}/stream?static=true&api_key=...` 或 `/Audio/{id}/stream?static=true&api_key=...`；stream URL 只在 transport 内部交给 Kodi，不进入工具返回值、`/api/library` 或审计。
+- 降级：Jellyfin 未配置或不可达时，`provider=auto` 仍正常使用本地媒体与 IPTV；`provider=jellyfin` 返回结构化 `UNAVAILABLE`。`/api/library` 的 `jellyfin` 列表在未配置/不可达时返回空数组，不影响本地媒体和 IPTV。
+- VM 首次 provision 会生成合成 key 写入 `/etc/freetv/freetv.env`（0640 `root:freetv`），`freetv-web.service` 与 `/opt/freetv/bin/freetv` 自动加载；**不要把真实 key 写入仓库或文档**。接入真实服务器时修改该文件中的 URL 与 key 并重启 `freetv-web.service`。
+
+### 离线中文语音（按需 WAV ASR + 本地 TTS）
+
+保持按键说话设计：没有常驻麦克风监听或 KWS。所有 WAV 先校验（RIFF/WAVE、非空、时长 ≤ 30s、大小 ≤ 5 MiB），再交给可插拔 ASR 命令，转写文本进入同一 Planner/Gateway/Session，来源标记为 `source="voice"`。
+
+- **ASR 配置**：`FREETV_ASR_BACKEND=auto|command|none`（默认 `auto`）、`FREETV_ASR_COMMAND`（支持 `{wav}` 占位符；未写占位符时 WAV 路径追加为最后一个参数；命令把转写文本打印到 stdout）、`FREETV_ASR_TIMEOUT`（默认 60 秒）。`auto` 优先使用已配置命令，否则探测 `whisper-cli` / `sherpa-onnx`（需遵循「接收 WAV 路径、stdout 输出文本」契约）。
+- **CLI**：`freetv voice --wav <path> [--session-id <id>]`。
+- **Web**：`POST /api/voice`，支持原始 WAV（`Content-Type: audio/wav`）或 JSON `{"wav_base64": "...", "session_id": "..."}`；超限返回 413/400 结构化错误。
+- **TTS 配置**：`FREETV_TTS_BACKEND=auto|espeak|command|none`、`FREETV_TTS_COMMAND`（支持 `{text}` / `{out}` 占位符；无 `{text}` 时文本经 stdin 传入，便于 Piper 等工具）、`FREETV_TTS_PLAY=1|0`、`FREETV_TTS_VOICE`（默认 `cmn`）。`ui.notify(speak=true)` 在 Kodi 通知之外尝试合成 WAV 到状态目录 `tts/`，有 `aplay` 时非阻塞播放；不可用时降级为 `spoke=false`，Kodi 通知仍送达。审计事件 `feedback.tts` 记录 `spoke`、`backend`、`artifact`、`bytes`。
+- **VM 默认配置**：provision 安装 `espeak-ng`，验收可验证真实离线中文 TTS（非空 WAV、`spoke=true`、`feedback.tts` 审计）和真实 `aplay` 调用。`/etc/freetv/freetv.env` 中的 `FREETV_ASR_COMMAND` 默认指向 `tests/fake_asr.py`，仅作为无模型的离线演示/验收占位；接入真实模型时替换为 whisper.cpp 或 sherpa-onnx 包装命令并重启服务。
+- 示例：
+
+```bash
+# VM 内 CLI：先用 espeak-ng 生成一个输入 WAV
+limactl shell --workdir /tmp freetv-linux -- sudo -u freetv espeak-ng -w /var/lib/freetv/state/voice.wav --stdin <<< '测试语音'
+# 使用命令式 ASR（示例用仓库内占位脚本，真实环境换成 whisper.cpp/sherpa-onnx 包装命令）
+limactl shell --workdir /tmp freetv-linux -- sudo -u freetv env \
+  FREETV_ASR_BACKEND=command \
+  FREETV_ASR_COMMAND='python3 /tmp/freetv/tests/fake_asr.py' \
+  /opt/freetv/bin/freetv voice --wav /var/lib/freetv/state/voice.wav
+```
 
 ### Orca Planner（可选）
 
@@ -145,7 +180,7 @@ limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/free
 python3 -m unittest discover -s tests -t . -v
 ```
 
-其中 Linux 测试只 mock 外部 Kodi HTTP 边界，Gateway/Policy/Session/MCP/Web 使用真实代码；Android 既有测试保持运行。静态检查：
+其中 Linux/Jellyfin/Voice 测试只 mock 外部 HTTP 边界（Kodi、Jellyfin）与本地命令，Gateway/Policy/Session/MCP/Web 使用真实代码；Android 既有测试保持运行。静态检查：
 
 ```bash
 bash -n scripts/linux-vm-start.sh scripts/linux-vm-stop.sh \
@@ -157,11 +192,11 @@ limactl validate linux-vm/freetv.yaml
 真实 VM 验收：
 
 ```bash
-FREETV_EVIDENCE_DIR=/private/var/folders/0j/f3m673v518s6c7_sgrfwftd40000gn/T/opencode/freetv-linux-media-evidence \
+FREETV_EVIDENCE_DIR=/private/var/folders/0j/f3m673v518s6c7_sgrfwftd40000gn/T/opencode/freetv-linux-jellyfin-voice-evidence \
   ./scripts/linux-vm-acceptance.sh
 ```
 
-验收链覆盖：Kodi Ping/版本 → 中文启动和本地媒体播放并验证播放位置前进 → 模糊候选与 `第二个` 多轮选择 → IPTV sample M3U 频道真实 `Player.Open` 与播放位置前进 → 音量 37 真实回读 → 高音量 R2 无确认拒绝 → Input 暂停/继续及 speed 0/1 → Kodi 通知 → 状态读取 → 真实 MCP stdio → JSONL 审计 → 宿主机 8080/8090 调用（含 `/api/library` 浏览与 `/api/tool` 一键播放 IPTV 频道）。结果写入 `acceptance.json`，原始日志、服务状态、版本和宿主机响应保存到证据目录。
+验收链覆盖：Kodi Ping/版本 → 中文启动和本地媒体播放并验证播放位置前进 → 模糊候选与 `第二个` 多轮选择 → IPTV sample M3U 频道真实 `Player.Open` 与播放位置前进 → 音量 37 真实回读 → 高音量 R2 无确认拒绝 → Input 暂停/继续及 speed 0/1 → Kodi 通知 → 状态读取 → 真实 MCP stdio → 真实 `espeak-ng` 离线 TTS（非空 WAV、`spoke=true`、`feedback.tts` 审计）→ 真实 `freetv voice --wav`（WAV 校验、命令式 ASR、`source=voice`、会话内 TTS）→ 本机 fake Jellyfin HTTP 服务器（真实 Kodi 播放 Jellyfin stream URL 且播放位置前进、`/api/library` 展示、未启动时降级为空、API key 不入审计/响应）→ Web Remote `/api/voice` 原始 WAV 上传与 `/api/tool` Jellyfin 一键播放 → 宿主机 8080/8090 调用（含 `/api/library` 与语音上传）。结果写入 `acceptance.json`，原始日志、服务状态、版本、语音输入 WAV 和宿主机响应保存到证据目录。
 
 查看运行数据：
 
@@ -177,8 +212,10 @@ limactl shell --workdir /tmp freetv-linux -- journalctl -u freetv-kodi -n 100 --
 - **Kodi 未就绪**：查看 `freetv-kodi.service`、journal 和 `/var/lib/freetv/.kodi/temp/kodi.log`；首版在无音频设备 VM 中通过 `KODI_AE_SINK=ALSA` 和 null ALSA 配置运行，确认 Xvfb、软件 GL 与 8080 服务均启动。
 - **Web 可连但命令失败**：8090 可用不代表 Kodi 已就绪；调用 `screen.observe` 和 Kodi `JSONRPC.Ping` 分别定位。
 - **R2 超时/拒绝**：这是预期 fail-closed 行为，超时或拒绝不会触碰 Kodi。
-- **通知/TTS**：首版通知是 Kodi 原生通知；文本日志是回执，不代表已发声。语音与 TTS 是后续能力。
+- **Jellyfin 未显示**：确认 `/etc/freetv/freetv.env` 中 `FREETV_JELLYFIN_URL` 可达且 `FREETV_JELLYFIN_API_KEY` 已配置（不要在日志中打印 key），然后重启 `freetv-web.service`；不可达时 `/api/library` 的 `jellyfin` 会降级为空数组。
+- **语音无转写**：检查 `FREETV_ASR_BACKEND` 与 `FREETV_ASR_COMMAND`；命令必须能从 stdout 输出非空文本并以 WAV 路径作为参数。WAV 必须是 PCM RIFF/WAVE 且不超过 30 秒/5 MiB。
+- **没有语音反馈**：`ui.notify(speak=true)` 在找不到 `espeak-ng`/配置命令或合成失败时返回 `spoke=false` 并继续送达 Kodi 通知；查看审计 `feedback.tts` 的 `decision`（`allow`/`fallback`）与 `artifact`。
 
 ## 7. 已知限制与下一步
 
-当前已支持本地媒体库（多目录递归）、IPTV M3U/M3U8 播放列表、多轮候选选择、可选 Orca Planner 与 Web Remote 媒体库浏览/一键播放。仍没有 Jellyfin/Emby 接入、在线影视搜索、语音 ASR/TTS、账号体系、GPU 硬解或真实硬件适配；公网 IPTV 播放依赖上游流和 VM 网络，离线验收只保证 sample M3U 指向的本地流。建议下一步优先选择 Jellyfin 做薄适配（复用同一五工具/Policy 边界），随后接入固定 WAV ASR + TTS，最后针对选定硬件验证显示、硬解、音频和遥控。
+当前已支持本地媒体库（多目录递归）、IPTV M3U/M3U8、Jellyfin 薄适配、多轮候选选择、可选 Orca Planner、按需 WAV 离线语音（命令式 ASR + espeak-ng/命令式 TTS）与 Web Remote 媒体库浏览/一键播放/语音上传。语音没有常驻 KWS/唤醒词监听，VM 默认 ASR 是验收占位脚本，尚未内置 whisper.cpp/sherpa-onnx 模型权重；Jellyfin 仅覆盖搜索、列表和直链播放，不含账号登录、收藏、转码控制与远端字幕；仍没有在线影视搜索、账号体系、GPU 硬解或真实硬件适配；公网 IPTV 播放依赖上游流和 VM 网络。建议下一步接入真实离线 ASR 模型包装命令（whisper.cpp 或 sherpa-onnx），并在选定硬件上验证显示、硬解、音频和遥控。
