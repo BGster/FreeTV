@@ -5,16 +5,17 @@ from __future__ import annotations
 import copy
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 from typing import Any
 
 from .audit import AuditLog
 from .confirmations import ConfirmationError, ConfirmationStore
+from .errors import user_message_for_error
 from .manifest import SchemaError, ToolManifest
 from .transport import DeviceTransport, TransportError
 from .util import new_id, read_json, utc_iso, write_json_atomic
-
 
 _DENIED_TOOLS = {"debug.shell": "R4", "system.root": "R4", "debug.input_injection": "R4", "app.install": "R3"}
 
@@ -67,9 +68,14 @@ class ToolGateway:
             "trace_id": trace_id, "result": output, "meta": meta,
         }
         if error_code:
-            result["error"] = {"code": error_code, "message": message or error_code}
+            error_payload: dict[str, Any] = {
+                "code": error_code,
+                "message": message or error_code,
+                "user_message": user_message_for_error(error_code),
+            }
             if details is not None:
-                result["error"]["details"] = details
+                error_payload["details"] = details
+            result["error"] = error_payload
         return result
 
     def _receipt(self, call_id: str) -> dict[str, Any] | None:
@@ -109,13 +115,14 @@ class ToolGateway:
         actor: str = "local-user",
         source: str = "text",
         cancel_event: threading.Event | None = None,
+        planner_read_only: bool = False,
     ) -> dict[str, Any]:
         started = time.monotonic()
         raw_arguments = arguments or {}
         call_id = call_id or new_id("call")
         session_id = session_id or new_id("session")
         trace_id = trace_id or new_id("trace")
-        receipt = self._receipt(call_id)
+        receipt = None if planner_read_only else self._receipt(call_id)
         if receipt and receipt.get("ok"):
             receipt.update(call_id=call_id, session_id=session_id, trace_id=trace_id)
             receipt["meta"]["deduplicated"] = True
@@ -143,6 +150,16 @@ class ToolGateway:
 
         risk = "R2" if tool == "device.set_volume" and clean["volume"] > 80 else definition["risk"]
         fields = self._audit_fields(tool, version, risk, clean, session_id, trace_id, actor)
+        if planner_read_only:
+            self.audit.record(
+                "policy.block", decision="deny:planner_read_only", result_status="blocked",
+                error_code="POLICY_BLOCKED", **fields,
+            )
+            return self._result(
+                False, tool, call_id, session_id, trace_id, started,
+                error_code="POLICY_BLOCKED", message="planner MCP connection is schema-only",
+                risk=risk, version=version, source=source,
+            )
         if cancel_event and cancel_event.is_set():
             self.audit.record("tool.result", decision="cancel", result_status="cancelled", error_code="CANCELLED", **fields)
             return self._result(False, tool, call_id, session_id, trace_id, started, error_code="CANCELLED", message="cancelled before execution", risk=risk, version=version, source=source)

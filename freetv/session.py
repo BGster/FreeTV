@@ -5,14 +5,15 @@ from __future__ import annotations
 import copy
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from pathlib import Path
 from typing import Any
 
+from .errors import user_message_for_error
 from .gateway import ToolGateway
-from .planner import ScriptedPlanner
+from .planner import PlannerError, ScriptedPlanner
 from .util import new_id, read_json, write_json_atomic
-
 
 PLANNER_TIMEOUT_SECONDS = 15
 
@@ -35,7 +36,7 @@ class Stage0Session:
         self,
         gateway: ToolGateway,
         state_dir: Path,
-        planner: ScriptedPlanner | None = None,
+        planner: Any | None = None,
         planner_timeout_s: float = PLANNER_TIMEOUT_SECONDS,
     ) -> None:
         self.gateway = gateway
@@ -50,11 +51,18 @@ class Stage0Session:
 
     def cancel(self) -> None:
         self.cancel_event.set()
+        cancel = getattr(self.planner, "cancel", None)
+        if cancel:
+            cancel()
 
     def _notify(self, text: str, context: dict[str, str], results: list[dict[str, Any]]) -> bool:
         call = {"tool": "ui.notify", "arguments": {"text": text, "speak": True, "kind": "card", "duration_ms": 4000}}
         self.gateway.audit.record("planner.tool_calls", decision="plan", args_redacted={"calls": [call]}, **context)
-        result = self.gateway.call(**call, **context, cancel_event=self.cancel_event)
+        result = self.gateway.call(
+            "ui.notify", call["arguments"],
+            session_id=context["session_id"], trace_id=context["trace_id"], actor=context["actor"],
+            cancel_event=self.cancel_event,
+        )
         results.append(result)
         return result["ok"]
 
@@ -78,6 +86,7 @@ class Stage0Session:
         self.store.save(session_id, session)
 
         future = self._planner_executor.submit(self.planner.plan, text, copy.deepcopy(session))
+        requested_planner = getattr(self.planner, "name", "scripted")
         try:
             plan = future.result(timeout=self.planner_timeout_s)
         except FutureTimeout:
@@ -86,15 +95,45 @@ class Stage0Session:
             self.store.save(session_id, session)
             self.gateway.audit.record("planner.timeout", decision="timeout", result_status="timeout", error_code="TIMEOUT", **audit_context)
             self.gateway.audit.record("session.idle", decision="timeout", result_status="timeout", error_code="TIMEOUT", **audit_context)
-            return {"ok": False, "error": {"code": "TIMEOUT", "message": "planner exceeded timeout"}, "session_id": session_id, "trace_id": trace_id, "state": "idle", "results": []}
+            return {
+                "ok": False, "error": {"code": "TIMEOUT", "message": "planner exceeded timeout", "user_message": user_message_for_error("TIMEOUT")},
+                "response": user_message_for_error("TIMEOUT"), "session_id": session_id, "trace_id": trace_id,
+                "state": "idle", "results": [],
+                "planner": {"requested": requested_planner, "used": None, "fallback_reason": None},
+            }
+        except PlannerError as error:
+            session.update(state="idle", last_error=error.code)
+            self.store.save(session_id, session)
+            self.gateway.audit.record("planner.error", decision="error", result_status="error", error_code=error.code, **audit_context)
+            self.gateway.audit.record("session.idle", decision="error", result_status="error", error_code=error.code, **audit_context)
+            return {
+                "ok": False, "error": {"code": error.code, "message": str(error), "user_message": error.user_message},
+                "response": error.user_message, "session_id": session_id, "trace_id": trace_id,
+                "state": "idle", "results": [],
+                "planner": {"requested": requested_planner, "used": None, "fallback_reason": None},
+            }
         except Exception as error:
             session.update(state="idle", last_error="INTERNAL")
             self.store.save(session_id, session)
             self.gateway.audit.record("planner.tool_calls", decision="error", result_status="error", error_code="INTERNAL", **audit_context)
             self.gateway.audit.record("session.idle", decision="error", result_status="error", error_code="INTERNAL", **audit_context)
-            return {"ok": False, "error": {"code": "INTERNAL", "message": str(error)}, "session_id": session_id, "trace_id": trace_id, "state": "idle", "results": []}
+            message = user_message_for_error("INTERNAL")
+            return {
+                "ok": False, "error": {"code": "INTERNAL", "message": str(error), "user_message": message},
+                "response": message, "session_id": session_id, "trace_id": trace_id,
+                "state": "idle", "results": [],
+                "planner": {"requested": requested_planner, "used": None, "fallback_reason": None},
+            }
 
         calls = plan["calls"]
+        used_planner = plan.get("_planner", requested_planner)
+        fallback = plan.get("_fallback")
+        planner_info = {"requested": requested_planner, "used": used_planner, "fallback_reason": fallback}
+        if fallback:
+            self.gateway.audit.record(
+                "planner.fallback", decision="fallback:scripted", result_status="ok",
+                error_code=fallback, **audit_context,
+            )
         self.gateway.audit.record("planner.tool_calls", decision="plan", args_redacted={"calls": calls}, **audit_context)
         results: list[dict[str, Any]] = []
         stopped = False
@@ -103,7 +142,9 @@ class Stage0Session:
                 stopped = True
                 break
             result = self.gateway.call(
-                call["tool"], call["arguments"], **context, source=source, cancel_event=self.cancel_event
+                call["tool"], call["arguments"],
+                session_id=context["session_id"], trace_id=context["trace_id"], actor=context["actor"],
+                source=source, cancel_event=self.cancel_event,
             )
             results.append(result)
             if not result["ok"]:
@@ -117,15 +158,21 @@ class Stage0Session:
 
         last_media = next((result for result in reversed(results) if result["tool"] == "media.search_play"), None)
         response_result = last_media or next((result for result in reversed(results) if result["tool"] != "ui.notify"), None)
+        response_kind = "media" if last_media and last_media["ok"] else plan["kind"]
         if not stopped:
             if last_media and last_media["ok"]:
                 output = last_media["result"]
                 session["provider"] = output["provider"]
+                last_media_call = next(call for call in reversed(calls) if call["tool"] == "media.search_play")
                 session["pending_media"] = (
-                    {"query": calls[-1]["arguments"]["query"], "candidates": output["candidates"]}
+                    {
+                        "query": last_media_call["arguments"]["query"],
+                        "provider": last_media_call["arguments"].get("provider", "auto"),
+                        "candidates": output["candidates"],
+                    }
                     if output["status"] == "candidates_required" else None
                 )
-            message = self.planner.response_text(plan["kind"], response_result, plan.get("message"))
+            message = self.planner.response_text(response_kind, response_result, plan.get("message"))
             if not self._notify(message, context, results):
                 stopped = True
 
@@ -141,9 +188,15 @@ class Stage0Session:
         session["state"] = "idle"
         self.store.save(session_id, session)
         ok = not stopped and bool(results) and all(result["ok"] for result in results)
+        if self.cancel_event.is_set():
+            response = user_message_for_error("CANCELLED")
+        elif stopped:
+            response = user_message_for_error(results[-1]["error"]["code"] if results else "INTERNAL")
+        else:
+            response = self.planner.response_text(response_kind, response_result, plan.get("message"))
         self.gateway.audit.record("session.idle", decision="stop", result_status="ok" if ok else "error", error_code=session.get("last_error"), latency_ms=round((time.monotonic() - started) * 1000, 3), **audit_context)
         return {
             "ok": ok, "session_id": session_id, "trace_id": trace_id, "state": "idle",
-            "response": self.planner.response_text(plan["kind"], response_result, plan.get("message")),
+            "response": response, "planner": planner_info,
             "results": results, "latency_ms": round((time.monotonic() - started) * 1000, 3),
         }

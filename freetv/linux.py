@@ -1,29 +1,69 @@
-"""Linux TV transport backed by Kodi JSON-RPC and a fixed local media root."""
+"""Linux TV transport backed by Kodi JSON-RPC, local media directories and IPTV M3U."""
 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .m3u import parse_m3u
 from .transport import DeviceTransport, TransportError
 from .util import utc_iso
 
-
 _MEDIA_SUFFIXES = {".avi", ".flac", ".m4a", ".mkv", ".mov", ".mp3", ".mp4", ".webm"}
+_DEFAULT_MEDIA_DIR = Path("/var/lib/freetv/media")
+_DEFAULT_IPTV_DIR = Path("/var/lib/freetv/iptv")
+
+
+@dataclass(frozen=True)
+class _Entry:
+    provider: str
+    title: str
+    subtitle: str
+    location: str
+    aliases: tuple[str, ...] = ()
 
 
 class LinuxDeviceTransport(DeviceTransport):
     backend = "linux"
 
-    def __init__(self, kodi_url: str, media_dir: Path) -> None:
+    def __init__(
+        self,
+        kodi_url: str,
+        media_dir: Path | None = None,
+        *,
+        media_dirs: Sequence[Path] | None = None,
+        iptv_playlist: Path | Sequence[Path] | None = None,
+        iptv_dir: Path | None = _DEFAULT_IPTV_DIR,
+    ) -> None:
         self.kodi_url = kodi_url
-        self.media_dir = media_dir
+        roots = list(media_dirs) if media_dirs is not None else ([media_dir] if media_dir is not None else [_DEFAULT_MEDIA_DIR])
+        self.media_dirs = self._unique_paths(roots)
+        self.iptv_playlists = self._unique_paths(
+            [iptv_playlist] if isinstance(iptv_playlist, (str, Path))
+            else list(iptv_playlist or [])
+        )
+        self.iptv_dir = iptv_dir
         self._request_id = 0
+
+    @staticmethod
+    def _unique_paths(paths: Sequence[Path]) -> list[Path]:
+        result: list[Path] = []
+        seen: set[str] = set()
+        for path in paths:
+            item = Path(path).expanduser()
+            key = str(item)
+            if key not in seen:
+                seen.add(key)
+                result.append(item)
+        return result
 
     def _rpc(self, method: str, params: dict[str, Any] | None = None) -> Any:
         self._request_id += 1
@@ -44,15 +84,69 @@ class LinuxDeviceTransport(DeviceTransport):
 
     @staticmethod
     def _normalize(value: str) -> str:
-        return "".join(value.split()).casefold()
+        return "".join(char for char in value.casefold() if char.isalnum())
 
-    def _media(self) -> list[Path]:
-        if not self.media_dir.is_dir():
-            return []
-        return sorted(
-            (path for path in self.media_dir.iterdir() if path.is_file() and not path.is_symlink() and path.suffix.lower() in _MEDIA_SUFFIXES),
-            key=lambda path: path.stem.casefold(),
-        )
+    def _media_entries(self) -> list[_Entry]:
+        entries: list[_Entry] = []
+        seen: set[str] = set()
+        for root in self.media_dirs:
+            if root.is_symlink() or not root.is_dir():
+                continue
+            for current, dirs, files in os.walk(root, followlinks=False):
+                dirs[:] = sorted(name for name in dirs if not (Path(current) / name).is_symlink())
+                for name in sorted(files):
+                    path = Path(current) / name
+                    if path.is_symlink() or not path.is_file() or path.suffix.lower() not in _MEDIA_SUFFIXES:
+                        continue
+                    key = str(path)
+                    if key not in seen:
+                        seen.add(key)
+                        entries.append(_Entry(
+                            provider="local", title=path.stem,
+                            subtitle=f"本地媒体 · {path.suffix[1:].upper()}", location=key,
+                        ))
+        entries.sort(key=lambda entry: (entry.title.casefold(), entry.location))
+        return entries
+
+    def _playlist_files(self) -> list[Path]:
+        files = [path for path in self.iptv_playlists if not path.is_symlink() and path.is_file()]
+        if self.iptv_dir is not None and not self.iptv_dir.is_symlink() and self.iptv_dir.is_dir():
+            for pattern in ("*.m3u", "*.m3u8"):
+                files.extend(sorted(self.iptv_dir.glob(pattern)))
+        return self._unique_paths(files)
+
+    def _iptv_entries(self) -> list[_Entry]:
+        entries: list[_Entry] = []
+        seen: set[tuple[str, str]] = set()
+        for channel in parse_m3u(self._playlist_files()):
+            title = channel.title or channel.tvg_name or channel.url
+            key = (title, channel.url)
+            if key in seen:
+                continue
+            seen.add(key)
+            aliases = tuple(item for item in (channel.tvg_name, channel.group) if item)
+            subtitle = f"IPTV · {channel.group}" if channel.group else "IPTV"
+            entries.append(_Entry("iptv", title, subtitle, channel.url, aliases))
+        entries.sort(key=lambda entry: (entry.title.casefold(), entry.location))
+        return entries
+
+    def _entries(self, provider: str) -> list[_Entry]:
+        if provider not in {"auto", "local", "iptv"}:
+            raise TransportError("media provider is not supported", "POLICY_BLOCKED")
+        entries: list[_Entry] = []
+        if provider in {"auto", "local"}:
+            entries.extend(self._media_entries())
+        if provider in {"auto", "iptv"}:
+            entries.extend(self._iptv_entries())
+        return entries
+
+    def library(self) -> dict[str, Any]:
+        media = self._media_entries()
+        channels = self._iptv_entries()
+        return {
+            "media": [{"title": item.title, "subtitle": item.subtitle, "provider": item.provider} for item in media[:500]],
+            "channels": [{"title": item.title, "subtitle": item.subtitle, "provider": item.provider} for item in channels[:500]],
+        }
 
     def launch(self, app_id: str, route: str) -> dict[str, Any]:
         if app_id == "kodi":
@@ -80,7 +174,7 @@ class LinuxDeviceTransport(DeviceTransport):
     def _players(self) -> list[dict[str, Any]]:
         return self._rpc("Player.GetActivePlayers") or []
 
-    def _playback(self, player: dict[str, Any], fallback_title: str) -> dict[str, Any]:
+    def _playback(self, player: dict[str, Any], fallback_title: str, *, prefer_title: bool = False) -> dict[str, Any]:
         properties = self._rpc("Player.GetProperties", {
             "playerid": player["playerid"], "properties": ["speed", "time"],
         })
@@ -90,47 +184,66 @@ class LinuxDeviceTransport(DeviceTransport):
         position = properties.get("time", {})
         seconds = position.get("hours", 0) * 3600 + position.get("minutes", 0) * 60 + position.get("seconds", 0)
         state = "paused" if properties.get("speed") == 0 else "playing"
-        return {
-            "state": state, "title": item.get("label") or item.get("title") or fallback_title,
-            "position_sec": seconds,
-        }
+        title = fallback_title if prefer_title else (item.get("label") or item.get("title") or fallback_title)
+        return {"state": state, "title": title, "position_sec": seconds}
+
+    @staticmethod
+    def _is_exact(entry: _Entry, query: str) -> bool:
+        return query == LinuxDeviceTransport._normalize(entry.title) or any(
+            query == LinuxDeviceTransport._normalize(alias) for alias in entry.aliases
+        )
 
     def search_play(
         self, query: str, provider: str, selection_index: int | None, autoplay: bool
     ) -> dict[str, Any]:
         normalized = self._normalize(query)
-        matches = [path for path in self._media() if normalized in self._normalize(path.stem)]
+        if not normalized:
+            raise TransportError("query has no searchable characters", "INVALID_ARGUMENT")
+        entries = self._entries(provider)
+        matches = [
+            entry for entry in entries
+            if any(normalized in self._normalize(term) for term in (entry.title, *entry.aliases))
+        ]
         if not matches:
-            raise TransportError(f"no local media matches {query!r}", "NOT_FOUND")
-        exact = next((path for path in matches if self._normalize(path.stem) == normalized), None)
-        selected: Path | None = None
+            raise TransportError(f"no {provider} media matches {query!r}", "NOT_FOUND")
+        exact = next((entry for entry in matches if self._is_exact(entry, normalized)), None)
+        selected: _Entry | None = None
         if selection_index is not None:
             if selection_index > len(matches):
-                raise TransportError("selection_index has no matching local candidate", "NOT_FOUND")
+                raise TransportError("selection_index has no matching media candidate", "NOT_FOUND")
             selected = matches[selection_index - 1]
         elif autoplay and (exact or len(matches) == 1):
             selected = exact or matches[0]
         if selected is None or not autoplay:
+            providers = {entry.provider for entry in matches}
+            if len(providers) == 1:
+                output_provider = next(iter(providers))
+            else:
+                output_provider = provider if provider in {"local", "iptv"} else "auto"
             return {
-                "provider": provider, "query": query, "status": "candidates_required",
+                "provider": output_provider, "query": query, "status": "candidates_required",
                 "candidates": [
-                    {"index": index, "title": path.stem, "subtitle": f"本地媒体 · {path.suffix[1:].upper()}"}
-                    for index, path in enumerate(matches[:20], 1)
+                    {"index": index, "title": entry.title, "subtitle": entry.subtitle}
+                    for index, entry in enumerate(matches[:20], 1)
                 ],
             }
 
-        self._rpc("Player.Open", {"item": {"file": str(selected)}})
+        self._rpc("Player.Open", {"item": {"file": selected.location}})
         players: list[dict[str, Any]] = []
-        for _ in range(30):
+        for _ in range(40):
             players = self._players()
             if players:
-                break
+                item = self._rpc("Player.GetItem", {
+                    "playerid": players[0]["playerid"], "properties": ["file"],
+                }).get("item", {})
+                if item.get("file") == selected.location:
+                    break
             time.sleep(0.1)
         if not players:
-            raise TransportError("Kodi accepted the file but reported no active player", "UNAVAILABLE")
+            raise TransportError("Kodi accepted the media but reported no active player", "UNAVAILABLE")
         return {
-            "provider": provider, "query": query, "status": "playing",
-            "playback": self._playback(players[0], selected.stem),
+            "provider": selected.provider, "query": query, "status": "playing",
+            "playback": self._playback(players[0], selected.title, prefer_title=True),
         }
 
     def set_volume(self, volume: int, stream: str) -> dict[str, Any]:

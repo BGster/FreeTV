@@ -33,8 +33,8 @@
     {
       "id": "media.search_play",
       "version": "1.0.0",
-      "title": "搜索并播放本地媒体",
-      "description": "只搜索固定本地媒体根目录；唯一或精确匹配可播放，多候选返回序号，实际播放由 Kodi 完成。",
+      "title": "搜索并播放本地媒体与 IPTV 频道",
+      "description": "只搜索固定本地媒体目录和已配置 M3U 播放列表；唯一或精确匹配可播放，多候选返回序号，实际播放由 Kodi 完成。",
       "risk": "R1",
       "permissions": ["media.play"],
       "confirmation": "auto",
@@ -47,7 +47,7 @@
         "type": "object", "required": ["query"], "additionalProperties": false,
         "properties": {
           "query": {"type": "string", "minLength": 1, "maxLength": 80},
-          "provider": {"type": "string", "enum": ["local"], "default": "local"},
+          "provider": {"type": "string", "enum": ["auto", "local", "iptv"], "default": "auto"},
           "selection_index": {"type": "integer", "minimum": 1, "maximum": 20},
           "autoplay": {"type": "boolean", "default": true}
         }

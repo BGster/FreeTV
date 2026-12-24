@@ -19,7 +19,8 @@ fi
 if ! id freetv >/dev/null 2>&1; then
   useradd --system --home-dir "$STATE" --create-home --shell /usr/sbin/nologin freetv
 fi
-mkdir -p "$STATE/media" "$STATE/state" "$STATE/.kodi/userdata"
+mkdir -p "$STATE/media" "$STATE/state" "$STATE/iptv" "$STATE/.kodi/userdata"
+install -m 0644 "$REPO/linux-vm/freetv-sample.m3u" "$STATE/iptv/sample.m3u"
 chown -R freetv:freetv "$STATE"
 
 if [[ ! -f "$STATE/.asoundrc" ]]; then

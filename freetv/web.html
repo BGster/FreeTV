@@ -22,6 +22,9 @@ button:active { transform:scale(.98); } button:disabled { opacity:.5; }
 input[type=range] { width:100%; accent-color:var(--accent); min-height:44px; }
 pre { margin:0; max-height:260px; overflow:auto; white-space:pre-wrap; word-break:break-word; font:14px/1.5 ui-monospace,monospace; background:#0d1217; border-radius:10px; padding:10px; }
 #response { font-size:1.1rem; white-space:pre-wrap; }
+.library-grid { display:grid; gap:8px; margin-bottom:10px; }
+.library-grid button { width:100%; text-align:left; min-height:46px; background:#263545; color:var(--text); font-weight:500; }
+.library-label { color:var(--muted); font-size:.85rem; margin:6px 0 2px; }
 </style>
 </head>
 <body>
@@ -42,6 +45,10 @@ pre { margin:0; max-height:260px; overflow:auto; white-space:pre-wrap; word-brea
 </div>
 </section>
 <section>
+<h2>媒体库与 IPTV 频道</h2>
+<div id="library" class="library-grid">正在加载…</div>
+</section>
+<section>
 <h2>音量 <span id="volumeValue" class="sub">—</span></h2>
 <input id="volume" type="range" min="0" max="100" step="1" value="30" aria-label="音量">
 <div class="row"><button id="setVolume">设置音量</button><button class="secondary" id="refresh">刷新状态</button></div>
@@ -59,8 +66,20 @@ async function api(path, body) {
   return response.json();
 }
 function showResponse(text) { $("response").textContent = text; }
+function candidatesText(result) {
+  const media = (result.results || []).find(item => item.tool === "media.search_play" && item.ok);
+  if (!media) return "";
+  if (media.result.status === "playing") return "正在播放 " + media.result.playback.title;
+  if (media.result.status === "candidates_required") {
+    return media.result.candidates.map(item => item.index + ". " + item.title).join("  ") + "；发送“第N个”选择。";
+  }
+  return "";
+}
 function describe(result) {
-  if (result.response) return result.response;
+  if (result.response) {
+    const extra = candidatesText(result);
+    return extra && result.response.indexOf("候选") >= 0 ? result.response + "\n" + extra : result.response;
+  }
   if (result.observation) {
     const page = result.observation.page;
     return page.state === "playing" ? "正在播放 " + page.title : page.state === "paused" ? "已暂停 " + page.title : "Kodi 空闲";
@@ -78,7 +97,50 @@ function describe(result) {
     $("volume").value = item.result.volume; $("volumeValue").textContent = item.result.volume;
     return "音量已调整为 " + item.result.volume;
   }
+  const mediaText = candidatesText(result);
+  if (mediaText) return mediaText;
   return result.ok ? "完成" : "未完成，请查看审计";
+}
+async function playLibrary(item) {
+  showResponse("小飞正在播放 " + item.title + "…");
+  try {
+    const result = await api("/api/tool", {
+      tool: "media.search_play",
+      arguments: { query: item.title, provider: item.provider, autoplay: true },
+      session_id: sessionId,
+    });
+    showResponse(describe(result));
+  } catch (error) { showResponse("连接失败：" + error.message); }
+  await refresh(false);
+}
+function renderLibrary(items, label, container) {
+  const title = document.createElement("div");
+  title.className = "library-label";
+  title.textContent = label + "（" + items.length + "）";
+  container.appendChild(title);
+  if (!items.length) {
+    const empty = document.createElement("div");
+    empty.className = "library-label";
+    empty.textContent = "暂无内容";
+    container.appendChild(empty);
+    return;
+  }
+  items.forEach(item => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = item.title + " · " + item.subtitle;
+    button.onclick = () => playLibrary(item);
+    container.appendChild(button);
+  });
+}
+async function loadLibrary() {
+  try {
+    const data = await api("/api/library");
+    const container = $("library");
+    container.textContent = "";
+    renderLibrary(data.media || [], "本地媒体", container);
+    renderLibrary(data.channels || [], "IPTV 频道", container);
+  } catch (error) { $("library").textContent = "加载失败：" + error.message; }
 }
 async function command(text) {
   if (!text.trim()) return showResponse("请输入指令");
@@ -111,6 +173,7 @@ $("setVolume").onclick = async () => {
 };
 $("refresh").onclick = () => { refresh(); };
 refresh().then(() => showResponse("小飞已就绪，输入指令或点击快捷遥控。"));
+loadLibrary();
 </script>
 </body>
 </html>

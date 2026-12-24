@@ -13,15 +13,37 @@ from typing import Any
 from .adb import AdbIntentTransport
 from .audit import AuditLog
 from .confirmations import ConfirmationError, ConfirmationStore
+from .errors import user_message_for_error
 from .gateway import ToolGateway
 from .linux import LinuxDeviceTransport
 from .linux_planner import LinuxScriptedPlanner
-from .mcp import McpServer
 from .manifest import ToolManifest
+from .mcp import McpServer
+from .orca_planner import OrcaPlanner, opencode_mcp_config
 from .planner import ScriptedPlanner
-from .session import Stage0Session
+from .session import PLANNER_TIMEOUT_SECONDS, Stage0Session
 from .transport import DeviceTransport, FakeDeviceTransport, TransportError
 from .util import dump_json
+
+
+def _env_bool(name: str, default: bool = True) -> bool:
+    value = os.environ.get(name)
+    if value is None:
+        return default
+    return value.strip().lower() not in {"0", "false", "no", "off"}
+
+
+def _env_paths(name: str) -> list[Path]:
+    raw = os.environ.get(name, "")
+    return [Path(item) for item in raw.split(os.pathsep) if item.strip()]
+
+
+def _planner_options(command: argparse.ArgumentParser) -> None:
+    command.add_argument("--planner", choices=["scripted", "orca"], default=os.environ.get("FREETV_PLANNER", "scripted"))
+    command.add_argument("--orca-command", default=os.environ.get("FREETV_ORCA_COMMAND", "opencode"), help="Orca/OpenCode executable and optional global arguments")
+    command.add_argument("--orca-model", default=os.environ.get("FREETV_ORCA_MODEL") or None, help="optional Orca/OpenCode model id")
+    command.add_argument("--planner-timeout", type=float, default=float(os.environ.get("FREETV_PLANNER_TIMEOUT", "15")), help="Orca runner timeout in seconds")
+    command.add_argument("--no-planner-fallback", dest="planner_fallback", action="store_false", default=_env_bool("FREETV_PLANNER_FALLBACK"), help="disable fallback to scripted when Orca is unavailable")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -31,6 +53,9 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--serial", help="optional ADB device serial")
     parser.add_argument("--kodi-url", default=os.environ.get("FREETV_KODI_URL", "http://127.0.0.1:8080/jsonrpc"))
     parser.add_argument("--media-dir", type=Path, default=Path(os.environ.get("FREETV_MEDIA_DIR", "/var/lib/freetv/media")))
+    parser.add_argument("--media-dirs", default=os.environ.get("FREETV_MEDIA_DIRS", ""), help="optional path-separated additional media directories")
+    parser.add_argument("--iptv-playlist", default=os.environ.get("FREETV_IPTV_PLAYLIST", ""), help="optional path-separated M3U/M3U8 playlist files")
+    parser.add_argument("--iptv-dir", type=Path, default=Path(os.environ.get("FREETV_IPTV_DIR", "/var/lib/freetv/iptv")))
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("list", help="print the static five-tool manifest")
@@ -49,38 +74,74 @@ def _parser() -> argparse.ArgumentParser:
     decision.add_argument("--approve", action="store_true")
     decision.add_argument("--deny", action="store_true")
 
-    run = commands.add_parser("run", help="run one scripted Planner turn and exit")
+    run = commands.add_parser("run", help="run one Planner turn and exit")
     run.add_argument("--text", required=True)
     run.add_argument("--session-id")
     run.add_argument("--source", choices=["text", "key", "voice"], default="text")
     run.add_argument("--wake-key", choices=["wakeup", "dpad_center", "enter"], help="inject one key before planning")
+    _planner_options(run)
 
     demo = commands.add_parser("demo", help="run the canonical 流浪地球 chain, then observe text state")
     demo.add_argument("--session-id")
     demo.add_argument("--wake-key", choices=["wakeup", "dpad_center", "enter"])
+    _planner_options(demo)
 
     web = commands.add_parser("web", help="serve the minimal Linux TV Web Remote and AI assistant")
     web.add_argument("--host", default=os.environ.get("FREETV_WEB_HOST", "127.0.0.1"))
     web.add_argument("--port", type=int, default=int(os.environ.get("FREETV_WEB_PORT", "8090")))
+    _planner_options(web)
 
-    commands.add_parser("mcp", help="serve MCP JSON-RPC on stdio until EOF")
+    mcp = commands.add_parser("mcp", help="serve MCP JSON-RPC on stdio until EOF")
+    mcp.add_argument("--read-only", action="store_true", help="expose schemas but reject tools/call for untrusted planning clients")
+    config = commands.add_parser("mcp-config", help="print an isolated OpenCode config for registering the FreeTV MCP server")
+    config.add_argument("--read-only", action="store_true")
     commands.add_parser("verify", help="run the complete offline acceptance suite")
     return parser
+
+
+def _manifest(options: argparse.Namespace) -> ToolManifest:
+    return ToolManifest(Path(__file__).with_name("manifest.linux.json")) if options.backend == "linux" else ToolManifest()
 
 
 def _transport(options: argparse.Namespace) -> DeviceTransport:
     if options.backend == "adb":
         return AdbIntentTransport(serial=options.serial)
     if options.backend == "linux":
-        return LinuxDeviceTransport(options.kodi_url, options.media_dir)
+        media_dirs = [options.media_dir, *_env_paths("FREETV_MEDIA_DIRS")]
+        media_dirs += [Path(item) for item in str(getattr(options, "media_dirs", "") or "").split(os.pathsep) if item.strip()]
+        playlists = _env_paths("FREETV_IPTV_PLAYLIST")
+        playlists += [Path(item) for item in str(getattr(options, "iptv_playlist", "") or "").split(os.pathsep) if item.strip()]
+        return LinuxDeviceTransport(
+            options.kodi_url,
+            media_dirs=media_dirs,
+            iptv_playlist=playlists,
+            iptv_dir=getattr(options, "iptv_dir", None),
+        )
     return FakeDeviceTransport(options.state_dir)
 
 
 def _gateway(options: argparse.Namespace) -> ToolGateway:
-    manifest = ToolManifest(Path(__file__).with_name("manifest.linux.json")) if options.backend == "linux" else ToolManifest()
     return ToolGateway(
-        _transport(options), options.state_dir, audit=AuditLog(options.state_dir / "audit.jsonl"), manifest=manifest,
+        _transport(options), options.state_dir,
+        audit=AuditLog(options.state_dir / "audit.jsonl"), manifest=_manifest(options),
     )
+
+
+def _planner(options: argparse.Namespace) -> Any:
+    scripted = LinuxScriptedPlanner() if options.backend == "linux" else ScriptedPlanner()
+    if getattr(options, "planner", "scripted") != "orca":
+        return scripted
+    return OrcaPlanner(
+        options.state_dir, command=options.orca_command, model=options.orca_model,
+        timeout_s=options.planner_timeout, fallback_to_scripted=options.planner_fallback,
+        scripted=scripted, manifest=_manifest(options), backend=options.backend,
+    )
+
+
+def _planner_timeout(options: argparse.Namespace) -> float:
+    if getattr(options, "planner", "scripted") == "orca":
+        return options.planner_timeout + 1
+    return PLANNER_TIMEOUT_SECONDS
 
 
 def _print(value: Any) -> None:
@@ -105,7 +166,7 @@ def main(argv: list[str] | None = None) -> int:
             _print({"ok": True, "confirm_id": record["confirm_id"], "status": record["status"], "expires_at": record["expires_at"]})
             return 0
         except ConfirmationError as error:
-            _print({"ok": False, "error": {"code": error.code, "message": str(error)}})
+            _print({"ok": False, "error": {"code": error.code, "message": str(error), "user_message": user_message_for_error(error.code)}})
             return 1
 
     gateway = _gateway(options)
@@ -114,7 +175,10 @@ def main(argv: list[str] | None = None) -> int:
             _print(gateway.manifest.as_dict())
             return 0
         if options.command == "mcp":
-            McpServer(gateway).serve()
+            McpServer(gateway, read_only=options.read_only).serve()
+            return 0
+        if options.command == "mcp-config":
+            _print(opencode_mcp_config(options.state_dir, read_only=options.read_only, backend=options.backend))
             return 0
         if options.command == "call":
             try:
@@ -122,9 +186,10 @@ def main(argv: list[str] | None = None) -> int:
                 if not isinstance(arguments, dict):
                     raise ValueError("--args must be a JSON object")
             except (json.JSONDecodeError, ValueError) as error:
-                _print({"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": str(error)}})
+                _print({"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": str(error), "user_message": user_message_for_error("INVALID_ARGUMENT")}})
                 return 1
-            canonical = {name.replace(".", "_"): name for name in gateway.manifest.names}.get(options.tool, options.tool)
+            tool_name = options.tool or ""
+            canonical = {name.replace(".", "_"): name for name in gateway.manifest.names}.get(tool_name, tool_name)
             result = gateway.call(
                 canonical, arguments, call_id=options.call_id, session_id=options.session_id,
                 trace_id=options.trace_id, actor=options.actor, source=options.source,
@@ -135,7 +200,10 @@ def main(argv: list[str] | None = None) -> int:
         if options.command == "web":
             from .web import WebRemote, make_server
 
-            remote = WebRemote(gateway, options.state_dir / "audit.jsonl")
+            remote = WebRemote(
+                gateway, options.state_dir / "audit.jsonl",
+                planner=_planner(options), planner_timeout_s=_planner_timeout(options),
+            )
             try:
                 server = make_server(remote, options.host, options.port)
             except OSError as error:
@@ -150,8 +218,9 @@ def main(argv: list[str] | None = None) -> int:
                 server.server_close()
             return 0
 
-        planner = LinuxScriptedPlanner() if options.backend == "linux" else ScriptedPlanner()
-        session = Stage0Session(gateway, options.state_dir, planner=planner)
+        session = Stage0Session(
+            gateway, options.state_dir, planner=_planner(options), planner_timeout_s=_planner_timeout(options),
+        )
         try:
             wake_key = getattr(options, "wake_key", None)
             if wake_key:
@@ -174,7 +243,7 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             session.close()
     except TransportError as error:
-        _print({"ok": False, "error": {"code": error.code, "message": str(error)}})
+        _print({"ok": False, "error": {"code": error.code, "message": str(error), "user_message": user_message_for_error(error.code)}})
         return 1
     finally:
         gateway.close()

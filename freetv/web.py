@@ -7,7 +7,7 @@ import threading
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
 from .gateway import ToolGateway
@@ -16,13 +16,19 @@ from .session import Stage0Session
 
 
 class WebRemote:
-    def __init__(self, gateway: ToolGateway, audit_path: Path) -> None:
-        self.session = Stage0Session(gateway, audit_path.parent, planner=LinuxScriptedPlanner())
+    def __init__(
+        self, gateway: ToolGateway, audit_path: Path,
+        planner: Any | None = None, planner_timeout_s: float = 15,
+    ) -> None:
+        self.session = Stage0Session(
+            gateway, audit_path.parent,
+            planner=planner or LinuxScriptedPlanner(), planner_timeout_s=planner_timeout_s,
+        )
         self.audit_path = audit_path
         self.history: deque[dict[str, Any]] = deque(maxlen=30)
         self.lock = threading.Lock()
 
-    def command(self, text: str, session_id: str = "web") -> dict[str, Any]:
+    def command(self, text: Any, session_id: Any = "web") -> dict[str, Any]:
         if not isinstance(text, str) or not text.strip() or len(text) > 500:
             raise ValueError("text must be a non-empty string of at most 500 characters")
         if not isinstance(session_id, str) or not session_id or len(session_id) > 100:
@@ -33,7 +39,7 @@ class WebRemote:
         return result
 
     def call(
-        self, tool: str, arguments: dict[str, Any], session_id: str = "web", *, record: bool = True,
+        self, tool: Any, arguments: Any, session_id: Any = "web", *, record: bool = True,
     ) -> dict[str, Any]:
         if not isinstance(tool, str) or not isinstance(arguments, dict) or not isinstance(session_id, str):
             raise ValueError("tool, arguments and session_id have invalid types")
@@ -54,9 +60,20 @@ class WebRemote:
         result = self.call("screen.observe", {"detail": "summary"}, session_id="web-status", record=False)
         result["observation"] = result.pop("result")
         result["backend"] = "linux"
-        result["planner"] = "offline-scripted"
+        result["planner"] = getattr(self.session.planner, "name", "scripted")
         result["history"] = list(self.history)[-10:]
         return result
+
+    def library(self) -> dict[str, Any]:
+        reader = getattr(self.session.gateway.transport, "library", None)
+        items = reader() if callable(reader) else {}
+        if not isinstance(items, dict):
+            items = {}
+        return {
+            "ok": True,
+            "media": items.get("media", []),
+            "channels": items.get("channels", []),
+        }
 
     def audit(self, limit: int) -> list[dict[str, Any]]:
         if not self.audit_path.exists():
@@ -75,7 +92,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
 
     @property
     def remote(self) -> WebRemote:
-        return self.server.remote
+        return cast(RemoteServer, self.server).remote
 
     def _json(self, payload: Any, status: int = 200) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode()
@@ -115,6 +132,8 @@ class RemoteHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         elif path.path == "/api/status":
             self._json(self.remote.status())
+        elif path.path == "/api/library":
+            self._json(self.remote.library())
         elif path.path == "/api/audit":
             try:
                 limit = min(100, max(1, int(parse_qs(path.query).get("limit", ["30"])[0])))
@@ -148,6 +167,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
 
 class RemoteServer(ThreadingHTTPServer):
     daemon_threads = True
+    remote: WebRemote
 
 
 def make_server(remote: WebRemote, host: str, port: int) -> RemoteServer:

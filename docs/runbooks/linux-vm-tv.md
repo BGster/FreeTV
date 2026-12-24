@@ -9,7 +9,7 @@
 | VM | Lima `freetv-linux`，Ubuntu 24.04 LTS arm64（`release-20261213`，镜像 SHA-256 固定；中大镜像下载），`vmType: vz`，4 CPU / 4 GiB / 20 GiB | 可重复创建的真实 Linux 环境 |
 | TV UI / 播放 | Kodi apt 包，Xvfb + Mesa 软件 GL | TV UI、本地媒体、音量、通知和状态 |
 | 兜底播放器 | mpv apt 包 | 白名单 `app.launch` 启动；首版主链路仍用 Kodi |
-| 媒体 | ffmpeg 生成的真实 MP4 | 离线、可重复、无版权素材依赖 |
+| 媒体 | ffmpeg 生成的真实 MP4 + 可配置本地媒体库 + IPTV M3U | 离线、可重复、无版权素材依赖；支持接入真实媒体目录和频道列表 |
 | 助手 | Python 3.11 标准库 + FreeTV 五工具 Gateway | 中文 Planner、Policy、审计、CLI/MCP/Web |
 
 ```mermaid
@@ -75,13 +75,14 @@ limactl shell --workdir /tmp freetv-linux -- systemctl status freetv-kodi --no-p
 
 ### Web Remote
 
-宿主机浏览器打开 <http://127.0.0.1:8090>。页面无外部 JS/CSS 资源，可用于手机尺寸浏览器；默认只绑定宿主机 loopback，因此其他设备需自行建立受控 SSH 隧道。
+宿主机浏览器打开 <http://127.0.0.1:8090>。页面无外部 JS/CSS 资源，可用于手机尺寸浏览器；默认只绑定宿主机 loopback，因此其他设备需自行建立受控 SSH 隧道。页面会读取 `/api/library` 展示本地媒体与 IPTV 频道，点击即可一键播放；多候选时可在输入框发送序号（如 `第二个`）。
 
 可尝试：
 
 - `小飞，打开 Kodi`
 - `播放 流浪地球`
-- `搜索 流浪` 后点击候选或发送 `第二个`
+- `播放 流浪` 后发送 `第二个`（多轮候选选择）
+- `播放 CCTV-1`（IPTV 频道）
 - `音量调到 37`
 - `现在播放状态`
 
@@ -91,6 +92,9 @@ limactl shell --workdir /tmp freetv-linux -- systemctl status freetv-kodi --no-p
 
 ```bash
 limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/freetv run --text '播放 流浪地球'
+limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/freetv run --text '播放 CCTV-1'
+limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/freetv run --text '播放 流浪'
+limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/freetv run --text '第二个'
 limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/freetv run --text '音量调到 37'
 limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/freetv run --text '现在播放状态'
 ```
@@ -113,9 +117,25 @@ limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/free
 
 进程使用逐行 JSON-RPC 2.0，支持 `initialize`、`tools/list`、`tools/call`。五个工具名和 JSON Schema 来自 `manifest.linux.json`。MCP 只是另一个本地入口，不绕过 Policy/R2/Audit。
 
-### 本地媒体
+### 本地媒体库与 IPTV M3U
 
-固定媒体根目录为 `/var/lib/freetv/media`，`media.search_play` 只扫描该目录的媒体扩展名，不接受调用方传入路径。provision 生成 `流浪地球.mp4`、`流浪地球-预告.mp4` 和 `星际穿越.mp4`。Kodi 用户数据目录为 `/var/lib/freetv/.kodi`。
+- **本地媒体库**：默认扫描 `/var/lib/freetv/media`；额外目录可用 `--media-dirs` 或 `FREETV_MEDIA_DIRS`（路径分隔符 `:`，支持嵌套子目录）追加，也可用 `FREETV_MEDIA_DIR` / `--media-dir` 覆盖默认根目录。支持 `.mp4/.mkv/.avi/.webm/.m4v/.mov/.mp3/.flac/.m4a`；不跟随符号链接，不接受调用方传入任意路径。provision 生成 `流浪地球.mp4`、`流浪地球-预告.mp4` 和 `星际穿越.mp4` 作为离线验收素材。
+- **IPTV M3U/M3U8**：默认读取 `/var/lib/freetv/iptv/*.m3u`（provision 安装 `linux-vm/freetv-sample.m3u` 为 `sample.m3u`，指向 VM 内本地演示文件以保证离线验收不依赖公网）。也可通过 `--iptv-playlist` 或 `FREETV_IPTV_PLAYLIST` 指定一个或多个 M3U 文件（路径分隔符 `:`）。解析 `#EXTINF` 的标题、`tvg-name`、`group-title` 以及相对/绝对流地址。
+- **搜索与多轮选择**：`media.search_play` 支持 `provider=auto|local|iptv`。精确或唯一匹配直接 `Player.Open`；模糊匹配返回结构化候选列表，下一轮发送 `第二个` / `选择 2` 触发 `selection_index=2`；`打开科幻片` 等中文命令会进入同一搜索链。
+- **接入公网 IPTV**：可下载 [iptv-org](https://github.com/iptv-org/iptv) 的 M3U 到 VM 或挂载路径，然后设置 `FREETV_IPTV_PLAYLIST=/path/to/playlist.m3u` 或 `--iptv-playlist`。公网频道可用性取决于上游与 VM 网络，离线验收仍使用随仓库提供的 sample M3U。
+
+### Orca Planner（可选）
+
+默认 planner 为离线确定性的 `scripted`（可离线、可重复、作为 Orca 不可用时的兜底）。Linux 后端可使用之前已验证的 Orca/OpenCode 一次性规划器与只读 MCP stdio：
+
+```bash
+# CLI 单轮使用 Orca Planner
+/opt/freetv/bin/freetv --backend linux run --text '播放 CCTV-1' --planner orca --orca-command opencode
+# 查看隔离的 OpenCode MCP 配置（只暴露 FreeTV 工具 schema，planner 调用受只读限制）
+/opt/freetv/bin/freetv --backend linux mcp-config
+```
+
+可用环境变量：`FREETV_PLANNER=orca`、`FREETV_ORCA_COMMAND`、`FREETV_ORCA_MODEL`、`FREETV_PLANNER_TIMEOUT`；`FREETV_PLANNER_FALLBACK=0` 或 `--no-planner-fallback` 可关闭失败回退。Orca 不可用/超时/输出不合法时默认回退 `scripted` 并写入 `planner.fallback` 审计事件。Web Remote 默认 `scripted`，启动时传 `--planner orca`（或给 `freetv-web.service` 增加对应环境/参数）即可切换。MCP stdio 支持 `initialize`、`tools/list`、`tools/call`，`--read-only` 仅返回 schema 并拒绝 `tools/call`。
 
 ## 5. 自动化与真实验收
 
@@ -137,11 +157,11 @@ limactl validate linux-vm/freetv.yaml
 真实 VM 验收：
 
 ```bash
-FREETV_EVIDENCE_DIR=/private/var/folders/0j/f3m673v518s6c7_sgrfwftd40000gn/T/opencode/freetv-linux-vm-evidence \
+FREETV_EVIDENCE_DIR=/private/var/folders/0j/f3m673v518s6c7_sgrfwftd40000gn/T/opencode/freetv-linux-media-evidence \
   ./scripts/linux-vm-acceptance.sh
 ```
 
-验收链覆盖：Kodi Ping/版本 → 中文启动和本地媒体播放并验证播放位置前进 → 音量 37 真实回读 → 高音量 R2 无确认拒绝 → Input 暂停/继续及 speed 0/1 → Kodi 通知 → 状态读取 → 真实 MCP stdio → JSONL 审计 → 宿主机 8080/8090 调用。结果写入 `acceptance.json`，原始日志、服务状态、版本和宿主机响应保存到证据目录。
+验收链覆盖：Kodi Ping/版本 → 中文启动和本地媒体播放并验证播放位置前进 → 模糊候选与 `第二个` 多轮选择 → IPTV sample M3U 频道真实 `Player.Open` 与播放位置前进 → 音量 37 真实回读 → 高音量 R2 无确认拒绝 → Input 暂停/继续及 speed 0/1 → Kodi 通知 → 状态读取 → 真实 MCP stdio → JSONL 审计 → 宿主机 8080/8090 调用（含 `/api/library` 浏览与 `/api/tool` 一键播放 IPTV 频道）。结果写入 `acceptance.json`，原始日志、服务状态、版本和宿主机响应保存到证据目录。
 
 查看运行数据：
 
@@ -161,4 +181,4 @@ limactl shell --workdir /tmp freetv-linux -- journalctl -u freetv-kodi -n 100 --
 
 ## 7. 已知限制与下一步
 
-首版只提供本地媒体搜索和 Kodi 主播放链，没有在线视频搜索、IPTV、Jellyfin、账号体系、语音、常驻唤醒、GPU 硬解或真实硬件适配。建议下一步只选择一个真实媒体来源做薄适配，并保留同一五工具/Policy 边界；随后按实际需求接 Orca Planner 或固定 WAV ASR，最后再针对选定硬件验证显示、硬解、音频和遥控。
+当前已支持本地媒体库（多目录递归）、IPTV M3U/M3U8 播放列表、多轮候选选择、可选 Orca Planner 与 Web Remote 媒体库浏览/一键播放。仍没有 Jellyfin/Emby 接入、在线影视搜索、语音 ASR/TTS、账号体系、GPU 硬解或真实硬件适配；公网 IPTV 播放依赖上游流和 VM 网络，离线验收只保证 sample M3U 指向的本地流。建议下一步优先选择 Jellyfin 做薄适配（复用同一五工具/Policy 边界），随后接入固定 WAV ASR + TTS，最后针对选定硬件验证显示、硬解、音频和遥控。
