@@ -1,0 +1,69 @@
+#!/bin/bash
+set -euo pipefail
+
+[[ $EUID -eq 0 ]] || { echo "run as root" >&2; exit 1; }
+REPO=/tmp/freetv
+STATE=/var/lib/freetv
+
+mountpoint -q "$REPO" || { echo "repository is not mounted at $REPO" >&2; exit 1; }
+
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y --no-install-recommends \
+  alsa-utils ca-certificates curl dbus-x11 ffmpeg kodi libgl1-mesa-dri mpv \
+  python3 xauth xvfb
+if apt-cache show kodi-webinterface-chorus2 >/dev/null 2>&1; then
+  apt-get install -y --no-install-recommends kodi-webinterface-chorus2
+fi
+
+if ! id freetv >/dev/null 2>&1; then
+  useradd --system --home-dir "$STATE" --create-home --shell /usr/sbin/nologin freetv
+fi
+mkdir -p "$STATE/media" "$STATE/state" "$STATE/.kodi/userdata"
+chown -R freetv:freetv "$STATE"
+
+if [[ ! -f "$STATE/.asoundrc" ]]; then
+  printf 'pcm.!default { type null }\nctl.!default { type null }\n' >"$STATE/.asoundrc"
+  chown freetv:freetv "$STATE/.asoundrc"
+fi
+
+if [[ ! -f "$STATE/.kodi/userdata/guisettings.xml" ]]; then
+  cat >"$STATE/.kodi/userdata/guisettings.xml" <<'XML'
+<settings version="2">
+  <setting id="services.webserver" type="bool">true</setting>
+  <setting id="services.webserverport" type="integer">8080</setting>
+  <setting id="services.webserverauthentication" type="bool">false</setting>
+  <setting id="services.webserverusername" type="string">kodi</setting>
+  <setting id="services.webserverpassword" type="string"></setting>
+  <setting id="services.esenabled" type="bool">false</setting>
+  <setting id="services.zeroconf" type="bool">false</setting>
+  <setting id="audiooutput.audiodevice" type="string">ALSA:default</setting>
+</settings>
+XML
+  chown freetv:freetv "$STATE/.kodi/userdata/guisettings.xml"
+fi
+
+make_media() {
+  local title=$1 frequency=$2 file="$STATE/media/$1.mp4"
+  if [[ ! -s $file ]]; then
+    sudo -u freetv ffmpeg -hide_banner -loglevel error -nostdin \
+      -f lavfi -i "testsrc2=size=640x360:rate=24" \
+      -f lavfi -i "sine=frequency=$frequency:sample_rate=44100" \
+      -t 120 -c:v libx264 -preset veryfast -crf 30 -c:a aac -b:a 64k \
+      -movflags +faststart -metadata "title=$title" -y "$file"
+  fi
+}
+make_media 流浪地球 440
+make_media 流浪地球-预告 554
+make_media 星际穿越 659
+
+install -m 0644 "$REPO/linux-vm/freetv-kodi.service" /etc/systemd/system/freetv-kodi.service
+install -m 0644 "$REPO/linux-vm/freetv-web.service" /etc/systemd/system/freetv-web.service
+install -d /opt/freetv/bin
+cat >/opt/freetv/bin/freetv <<'EOF'
+#!/bin/sh
+export PYTHONPATH=/tmp/freetv FREETV_MEDIA_DIR=/var/lib/freetv/media
+exec python3 -m freetv --backend linux --state-dir /var/lib/freetv/state "$@"
+EOF
+chmod 0755 /opt/freetv/bin/freetv
+systemctl daemon-reload

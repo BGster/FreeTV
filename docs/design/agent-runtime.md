@@ -1,6 +1,7 @@
 # FreeTV 常驻 AI Bot 运行时设计（极简 MVP 稿）
 
 > 状态：2026-12-21 按「最小开发、降低复杂度、聚焦重点」收敛，取代前版 `freetv-agentd`、Module Supervisor、多端确认与重型 Provider 链设计。本轮只定文档；全局决策见 [`../../ledger/decisions.md`](../../ledger/decisions.md)。
+> 当前实现（2026-12-24）：主线已切到 Linux VM，复用本文的 Session/Planner/Gateway/Policy/MCP 边界，实际实现 Linux Kodi Transport 与 Web Remote；下表 Android AVD 阶段 0 为历史验证记录，见 [`../runbooks/linux-vm-tv.md`](../runbooks/linux-vm-tv.md)。
 > 关联：[`tools.md`](./tools.md)、[`gaming.md`](./gaming.md)、[工单 `agent-design`](../../ledger/tickets/agent-design.md)。
 
 ## 1. 结论先行

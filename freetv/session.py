@@ -116,6 +116,7 @@ class Stage0Session:
                 break
 
         last_media = next((result for result in reversed(results) if result["tool"] == "media.search_play"), None)
+        response_result = last_media or next((result for result in reversed(results) if result["tool"] != "ui.notify"), None)
         if not stopped:
             if last_media and last_media["ok"]:
                 output = last_media["result"]
@@ -124,7 +125,7 @@ class Stage0Session:
                     {"query": calls[-1]["arguments"]["query"], "candidates": output["candidates"]}
                     if output["status"] == "candidates_required" else None
                 )
-            message = self.planner.response_text(plan["kind"], last_media, plan.get("message"))
+            message = self.planner.response_text(plan["kind"], response_result, plan.get("message"))
             if not self._notify(message, context, results):
                 stopped = True
 
@@ -143,6 +144,6 @@ class Stage0Session:
         self.gateway.audit.record("session.idle", decision="stop", result_status="ok" if ok else "error", error_code=session.get("last_error"), latency_ms=round((time.monotonic() - started) * 1000, 3), **audit_context)
         return {
             "ok": ok, "session_id": session_id, "trace_id": trace_id, "state": "idle",
-            "response": self.planner.response_text(plan["kind"], last_media, plan.get("message")),
+            "response": self.planner.response_text(plan["kind"], response_result, plan.get("message")),
             "results": results, "latency_ms": round((time.monotonic() - started) * 1000, 3),
         }

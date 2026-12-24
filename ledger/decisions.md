@@ -2,6 +2,16 @@
 
 按时间倒序记录全局决策与流程变更。
 
+## 2026-12-24 · 主路线切换为 Linux TV，先在 macOS Linux VM 验收
+
+- **决定**：主技术路线从 Android TV 改造切换为 **Linux TV 系统**；首版使用 Lima + Ubuntu 24.04 arm64 VM，复用 Kodi 作为 TV UI/媒体中心，mpv 仅作白名单兜底。「小飞」复用既有五工具 Gateway/Policy/Audit，并提供离线中文 Planner、CLI、MCP stdio 与轻量 Web Remote。Android Demo、ADB/Intent transport、AVD 脚本和测试作为归档第二后端保留。
+- **理由**：当前目标是尽快做出可用且好用的开源 AI TV 系统；Linux VM 可重复创建、直接运行成熟播放器与本地 AI 控制面，避免首版被刷机、机型驱动和自研 Launcher 阻塞。VM 能提供真实 Kodi/媒体/状态证据，而不是扩大 mock。
+- **否决方案**：自研完整 TV Launcher/播放器（重复造轮子）；删除或继续同步扩张 Android 双后端（增加维护面）；首版直接适配多种真实硬件（无法先建立稳定软件基线）；把云端 LLM 作为基本功能前置（破坏离线可用）。
+- **安全与运行边界**：仅五个白名单工具；R0/R1 自动，R2 本机终端 30 秒 fail-closed 确认，R3 拒绝，R4 永久禁止；宿主机端口转发只绑定 loopback，MCP 仅使用 stdio，不开放任意 shell、文件路径或未经登记的 JSON-RPC。
+- **证据与替代关系**：实现、验证和遗留项见 [`tickets/linux-vm-tv.md`](tickets/linux-vm-tv.md) 与 [`../docs/runbooks/linux-vm-tv.md`](../docs/runbooks/linux-vm-tv.md)。本条取代 2026-12-21 的「A1 主线、Linux 第二后端」当前优先级；历史调研与 Android 实测结论保留，不代表继续作为主线推进。
+
+---
+
 ## 2026-12-21 · stage0-mvp 最小实现取舍
 
 - **决定**：阶段 0 宿主机实现采用 Python 3.11 标准库、确定性脚本 Planner、文件态 fake transport、逐行 JSON-RPC stdio MCP 和固定 ADB/Intent 模板。**理由**：完全离线、无安装依赖、足以验证五工具与风险闭环。**否决方案**：引入 Agent/Policy/MCP 框架、网络服务或常驻进程。

@@ -45,7 +45,7 @@ class McpServer:
                     "protocolVersion": params.get("protocolVersion", "2025-03-26"),
                     "capabilities": {"tools": {"listChanged": False}},
                     "serverInfo": {"name": "freetv-stage0", "version": "1.0.0"},
-                    "instructions": "Offline Stage 0 mock tools only; no external MCP or cloud service.",
+                    "instructions": f"Local FreeTV {self.gateway.transport.backend} tools; no cloud service.",
                 }
             elif method == "ping":
                 result = {}
