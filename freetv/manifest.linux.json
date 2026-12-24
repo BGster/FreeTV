@@ -1,0 +1,155 @@
+{
+  "schema_version": "1.0.0",
+  "backend": "linux",
+  "tools": [
+    {
+      "id": "app.launch",
+      "version": "1.0.0",
+      "title": "启动 Linux TV 应用",
+      "description": "激活 Kodi 窗口或启动白名单中的 mpv，不执行任意命令。",
+      "risk": "R1",
+      "permissions": ["app.launch"],
+      "confirmation": "auto",
+      "timeout_ms": 8000,
+      "idempotent": true,
+      "cost": {"cpu_ms": 100, "io": "local"},
+      "backends": ["linux"],
+      "handler": "launch",
+      "input_schema": {
+        "type": "object", "required": ["app_id"], "additionalProperties": false,
+        "properties": {
+          "app_id": {"type": "string", "enum": ["kodi", "mpv"]},
+          "route": {"type": "string", "enum": ["home", "search"], "default": "home"}
+        }
+      },
+      "output_schema": {
+        "type": "object", "required": ["launched", "app_id", "display_name", "package", "foreground"], "additionalProperties": false,
+        "properties": {
+          "launched": {"type": "boolean"}, "app_id": {"type": "string"},
+          "display_name": {"type": "string"}, "package": {"type": "string"}, "foreground": {"type": "boolean"}
+        }
+      }
+    },
+    {
+      "id": "media.search_play",
+      "version": "1.0.0",
+      "title": "搜索并播放本地媒体",
+      "description": "只搜索固定本地媒体根目录；唯一或精确匹配可播放，多候选返回序号，实际播放由 Kodi 完成。",
+      "risk": "R1",
+      "permissions": ["media.play"],
+      "confirmation": "auto",
+      "timeout_ms": 8000,
+      "idempotent": true,
+      "cost": {"cpu_ms": 100, "io": "local"},
+      "backends": ["linux"],
+      "handler": "search_play",
+      "input_schema": {
+        "type": "object", "required": ["query"], "additionalProperties": false,
+        "properties": {
+          "query": {"type": "string", "minLength": 1, "maxLength": 80},
+          "provider": {"type": "string", "enum": ["local"], "default": "local"},
+          "selection_index": {"type": "integer", "minimum": 1, "maximum": 20},
+          "autoplay": {"type": "boolean", "default": true}
+        }
+      },
+      "output_schema": {
+        "type": "object", "required": ["status", "provider", "query"], "additionalProperties": false,
+        "properties": {
+          "status": {"type": "string", "enum": ["playing", "candidates_required"]},
+          "provider": {"type": "string"}, "query": {"type": "string"},
+          "candidates": {"type": "array", "maxItems": 20, "items": {
+            "type": "object", "required": ["index", "title"], "additionalProperties": false,
+            "properties": {
+              "index": {"type": "integer", "minimum": 1}, "title": {"type": "string"},
+              "year": {"type": "integer"}, "subtitle": {"type": "string"}
+            }
+          }},
+          "playback": {"type": "object", "required": ["state", "title", "position_sec"], "additionalProperties": false,
+            "properties": {
+              "state": {"type": "string", "enum": ["playing", "paused"]}, "title": {"type": "string"},
+              "position_sec": {"type": "integer", "minimum": 0}
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "device.set_volume",
+      "version": "1.0.0",
+      "title": "设置 Kodi 音量",
+      "description": "设置并回读 Kodi 媒体音量；音量大于80需要本地人工确认。",
+      "risk": "R1",
+      "risk_escalation": [{"when": "arguments.volume > 80", "to": "R2", "reason": "高音量可能打扰他人"}],
+      "permissions": ["audio.write"], "confirmation": "auto", "timeout_ms": 5000,
+      "idempotent": true, "cost": {"cpu_ms": 50, "io": "local"}, "backends": ["linux"], "handler": "set_volume",
+      "input_schema": {
+        "type": "object", "required": ["volume"], "additionalProperties": false,
+        "properties": {
+          "volume": {"type": "integer", "minimum": 0, "maximum": 100},
+          "stream": {"type": "string", "enum": ["media"], "default": "media"}
+        }
+      },
+      "output_schema": {
+        "type": "object", "required": ["volume", "previous_volume", "stream", "muted"], "additionalProperties": false,
+        "properties": {
+          "volume": {"type": "integer", "minimum": 0, "maximum": 100},
+          "previous_volume": {"type": "integer", "minimum": 0, "maximum": 100},
+          "stream": {"type": "string", "enum": ["media"]}, "muted": {"type": "boolean"}
+        }
+      }
+    },
+    {
+      "id": "ui.notify",
+      "version": "1.0.0",
+      "title": "Kodi 通知",
+      "description": "通过 Kodi GUI.ShowNotification 显示小飞反馈；首版不承诺中文 TTS。",
+      "risk": "R1", "permissions": ["ui.notify", "audio.speak"], "confirmation": "auto", "timeout_ms": 5000,
+      "idempotent": false, "cost": {"cpu_ms": 50, "io": "local"}, "backends": ["linux"], "handler": "notify",
+      "input_schema": {
+        "type": "object", "required": ["text"], "additionalProperties": false,
+        "properties": {
+          "text": {"type": "string", "minLength": 1, "maxLength": 200},
+          "speak": {"type": "boolean", "default": false},
+          "kind": {"type": "string", "enum": ["toast", "card", "log"], "default": "card"},
+          "duration_ms": {"type": "integer", "minimum": 1000, "maximum": 10000, "default": 4000}
+        }
+      },
+      "output_schema": {
+        "type": "object", "required": ["delivered", "kind", "spoke", "sink", "message_id"], "additionalProperties": false,
+        "properties": {
+          "delivered": {"type": "boolean"}, "kind": {"type": "string", "enum": ["toast", "card", "log"]},
+          "spoke": {"type": "boolean"}, "sink": {"type": "string", "enum": ["kodi", "host-log"]}, "message_id": {"type": "string"}
+        }
+      }
+    },
+    {
+      "id": "screen.observe",
+      "version": "1.0.0",
+      "title": "观察 Kodi 状态",
+      "description": "通过 Kodi JSON-RPC 读取前台应用、播放器与文本状态，不截图。",
+      "risk": "R0", "permissions": ["ui.observe"], "confirmation": "auto", "timeout_ms": 5000,
+      "idempotent": true, "cost": {"cpu_ms": 50, "io": "local"}, "backends": ["linux"], "handler": "observe",
+      "input_schema": {
+        "type": "object", "required": [], "additionalProperties": false,
+        "properties": {
+          "detail": {"type": "string", "enum": ["summary", "ui_text"], "default": "summary"},
+          "max_nodes": {"type": "integer", "minimum": 1, "maximum": 100, "default": 40}
+        }
+      },
+      "output_schema": {
+        "type": "object", "required": ["current_app", "node_count", "truncated", "captured_at"], "additionalProperties": false,
+        "properties": {
+          "current_app": {"type": "object", "required": ["package"], "additionalProperties": false, "properties": {
+            "app_id": {"type": "string"}, "display_name": {"type": "string"}, "package": {"type": "string"}
+          }},
+          "page": {"type": "object", "additionalProperties": false, "properties": {
+            "title": {"type": "string"}, "state": {"type": "string"}
+          }},
+          "ui_text": {"type": "array", "items": {"type": "string"}, "maxItems": 100},
+          "node_count": {"type": "integer", "minimum": 0}, "truncated": {"type": "boolean"},
+          "captured_at": {"type": "string", "format": "date-time"}
+        }
+      }
+    }
+  ]
+}

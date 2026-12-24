@@ -1,11 +1,21 @@
 # 技术路线调研：Android TV 系统改造 vs Linux + TV 应用
 
-- **日期**：2026-12-21
-- **状态**：路线调研完成，用户确认长期方向为「A1 主 + B1 次」（`ledger/decisions.md`）。**2026-12-21 全系统最小化最终收敛**：路线判断保留，但阶段 0 只做 Android TV AVD 上的 Agent 离线最小闭环；不预建刷机镜像、Linux 后端、完整 Launcher 或 Android/Linux 双后端接口矩阵，后续均由真实需求触发。
+- **日期**：初稿 2026-12-21；当前路线更新 2026-12-24
+- **状态**：**Owner 已于 2026-12-24 决定切换为 Linux TV 主线，开发先在 macOS 的 Linux VM 中完成。** Android 保留为归档第二后端。下文 2026-12-21 的「A1 主 + B1 次」及阶段安排保留为当时调研快照，不再表示当前优先级。
 
-## 0. 当前采用边界（2026-12-21 最终版）
+## 0. 当前采用边界（2026-12-24）
 
-- **阶段 0**：仅 Android TV AVD/QEMU + 宿主机脚本 Planner（可选 `orca serve`）+ 薄 ADB/Intent 网关 + 5 个工具（`app.launch`、`media.search_play`、`device.set_volume`、`ui.notify`、`screen.observe`），见 [`agent-runtime.md`](../design/agent-runtime.md)。
+- **主线**：Lima + Ubuntu 24.04 arm64 VM，复用 Kodi TV UI/媒体中心和 JSON-RPC，mpv 仅作白名单兜底；首版不重写 Launcher 或播放器。
+- **控制面**：复用 FreeTV 五工具 Gateway、R0–R4 Policy、R2 本机终端确认和 JSONL 审计，新增 Linux `DeviceTransport`；提供离线中文 Planner、CLI、MCP stdio 和 8090 Web Remote。
+- **验收**：真实生成并播放本地媒体，验证音量、通知、播放状态、宿主机端口与审计；host fake 不能替代 VM 证据。
+- **后续**：先按真实使用选择 Jellyfin/IPTV/本地影视库等单一增量，再考虑语音、Orca Planner 和具体硬件移植。Android 代码与既有 AVD 证据保留，但不继续作为当前主线。
+- **详细决策**：[`ledger/decisions.md`](../../ledger/decisions.md) 2026-12-24 条目；运行手册为 [`../runbooks/linux-vm-tv.md`](../runbooks/linux-vm-tv.md)。
+
+## 历史调研快照（2026-12-21）
+
+> 以下路线对比、GitHub 数据和旧阶段顺序用于保留决策依据。其中「Android 主线 / Linux 第二后端」「Linux 延后到阶段 3」均已被上述 2026-12-24 决策取代。
+
+- **原阶段 0**：仅 Android TV AVD/QEMU + 宿主机脚本 Planner（可选 `orca serve`）+ 薄 ADB/Intent 网关 + 5 个工具（`app.launch`、`media.search_play`、`device.set_volume`、`ui.notify`、`screen.observe`），见 [`agent-runtime.md`](../design/agent-runtime.md)。
 - **A1/B1 定位**：A1（Android TV 系统改造）是长期主线、B1（Linux）是后续第二后端；两者都不进入阶段 0 验收，不先铺开跨 OS 接口。阶段 0 只有一个最小 `DeviceTransport` 实现（ADB/Intent 固定模板）。
 - **刷机/桌面/远程调试**：fastboot/EDL/BROM、MTK/高通刷机、完整 Launcher、scrcpy Web 台、手机 App/Web 远程控制均延后；人工调试可用 ADB/`scrcpy`，不向 Agent 暴露任意 shell/root/刷机能力。
 - 下文路线对比、GitHub 快照与硬件约束保留作为长期选型依据；旧“阶段 0 验证桌面+scrcpy+sherpa / 阶段 1 刷机”推进顺序已作废。

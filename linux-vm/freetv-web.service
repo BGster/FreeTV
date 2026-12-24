@@ -1,0 +1,21 @@
+[Unit]
+Description=FreeTV Web Remote and Assistant
+After=freetv-kodi.service
+Requires=freetv-kodi.service
+
+[Service]
+Type=simple
+User=freetv
+Group=freetv
+WorkingDirectory=/tmp/freetv
+Environment=PYTHONPATH=/tmp/freetv
+Environment=PYTHONUNBUFFERED=1
+Environment=FREETV_KODI_URL=http://127.0.0.1:8080/jsonrpc
+Environment=FREETV_MEDIA_DIR=/var/lib/freetv/media
+Environment=LANG=C.UTF-8
+ExecStart=/usr/bin/python3 -m freetv --backend linux --state-dir /var/lib/freetv/state web --host 0.0.0.0 --port 8090
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

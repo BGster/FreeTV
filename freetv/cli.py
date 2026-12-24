@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -13,17 +14,23 @@ from .adb import AdbIntentTransport
 from .audit import AuditLog
 from .confirmations import ConfirmationError, ConfirmationStore
 from .gateway import ToolGateway
+from .linux import LinuxDeviceTransport
+from .linux_planner import LinuxScriptedPlanner
 from .mcp import McpServer
+from .manifest import ToolManifest
+from .planner import ScriptedPlanner
 from .session import Stage0Session
-from .transport import FakeDeviceTransport, TransportError
+from .transport import DeviceTransport, FakeDeviceTransport, TransportError
 from .util import dump_json
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="freetv-tool", description="FreeTV Stage 0 offline five-tool runtime")
     parser.add_argument("--state-dir", type=Path, default=Path(".freetv"), help="local audit, confirmation and mock state")
-    parser.add_argument("--backend", choices=["fake", "adb"], default="fake")
+    parser.add_argument("--backend", choices=["fake", "adb", "linux"], default="fake")
     parser.add_argument("--serial", help="optional ADB device serial")
+    parser.add_argument("--kodi-url", default=os.environ.get("FREETV_KODI_URL", "http://127.0.0.1:8080/jsonrpc"))
+    parser.add_argument("--media-dir", type=Path, default=Path(os.environ.get("FREETV_MEDIA_DIR", "/var/lib/freetv/media")))
     commands = parser.add_subparsers(dest="command", required=True)
 
     commands.add_parser("list", help="print the static five-tool manifest")
@@ -52,19 +59,28 @@ def _parser() -> argparse.ArgumentParser:
     demo.add_argument("--session-id")
     demo.add_argument("--wake-key", choices=["wakeup", "dpad_center", "enter"])
 
+    web = commands.add_parser("web", help="serve the minimal Linux TV Web Remote and AI assistant")
+    web.add_argument("--host", default=os.environ.get("FREETV_WEB_HOST", "127.0.0.1"))
+    web.add_argument("--port", type=int, default=int(os.environ.get("FREETV_WEB_PORT", "8090")))
+
     commands.add_parser("mcp", help="serve MCP JSON-RPC on stdio until EOF")
     commands.add_parser("verify", help="run the complete offline acceptance suite")
     return parser
 
 
-def _transport(options: argparse.Namespace) -> FakeDeviceTransport | AdbIntentTransport:
+def _transport(options: argparse.Namespace) -> DeviceTransport:
     if options.backend == "adb":
         return AdbIntentTransport(serial=options.serial)
+    if options.backend == "linux":
+        return LinuxDeviceTransport(options.kodi_url, options.media_dir)
     return FakeDeviceTransport(options.state_dir)
 
 
 def _gateway(options: argparse.Namespace) -> ToolGateway:
-    return ToolGateway(_transport(options), options.state_dir, audit=AuditLog(options.state_dir / "audit.jsonl"))
+    manifest = ToolManifest(Path(__file__).with_name("manifest.linux.json")) if options.backend == "linux" else ToolManifest()
+    return ToolGateway(
+        _transport(options), options.state_dir, audit=AuditLog(options.state_dir / "audit.jsonl"), manifest=manifest,
+    )
 
 
 def _print(value: Any) -> None:
@@ -116,13 +132,33 @@ def main(argv: list[str] | None = None) -> int:
             _print(result)
             return 0 if result["ok"] else 1
 
-        session = Stage0Session(gateway, options.state_dir)
+        if options.command == "web":
+            from .web import WebRemote, make_server
+
+            remote = WebRemote(gateway, options.state_dir / "audit.jsonl")
+            try:
+                server = make_server(remote, options.host, options.port)
+            except OSError as error:
+                _print({"ok": False, "error": {"code": "UNAVAILABLE", "message": str(error)}})
+                return 1
+            print(f"FreeTV Web Remote: http://{options.host}:{server.server_address[1]}/", flush=True)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+            finally:
+                server.server_close()
+            return 0
+
+        planner = LinuxScriptedPlanner() if options.backend == "linux" else ScriptedPlanner()
+        session = Stage0Session(gateway, options.state_dir, planner=planner)
         try:
             wake_key = getattr(options, "wake_key", None)
             if wake_key:
                 gateway.transport.wake(wake_key)
             if options.command == "demo":
-                result = session.run("小飞，打开 B 站搜流浪地球", session_id=options.session_id, source="key" if wake_key else "text")
+                text = "小飞，打开 Kodi 搜流浪地球" if options.backend == "linux" else "小飞，打开 B 站搜流浪地球"
+                result = session.run(text, session_id=options.session_id, source="key" if wake_key else "text")
                 if result["ok"]:
                     observed = gateway.call(
                         "screen.observe", {"detail": "ui_text", "max_nodes": 40},

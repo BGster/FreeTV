@@ -2,6 +2,7 @@ __pycache__/
 *.py[cod]
 *.apk
 .freetv/
+.freetv-evidence/
 .pytest_cache/
 .ruff_cache/
 android-demo/.gradle/

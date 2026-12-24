@@ -1,6 +1,7 @@
 # FreeTV Tool 系统设计（最小集与按需扩展稿）
 
 > 状态：2026-12-21 按「最小开发、降低复杂度」收敛，取代前版数十个工具与完整 schema 清单。当前只定义**阶段 0 的 5 个最小工具**及最小统一契约；其余分组仅保留“按需再加”的候选，不实现、不进入阶段 0 验收。
+> 当前实现（2026-12-24）：五工具契约与 Policy 边界复用到 Linux VM 主线；Linux 使用 `manifest.linux.json` 与 Kodi JSON-RPC，Android 文件保留为归档后端。运行方式见 [`../runbooks/linux-vm-tv.md`](../runbooks/linux-vm-tv.md)。
 > 关联：[`agent-runtime.md`](./agent-runtime.md)、[`gaming.md`](./gaming.md)、[`../../ledger/decisions.md`](../../ledger/decisions.md)。
 
 ## 1. 结论先行

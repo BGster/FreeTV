@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小飞 · FreeTV</title>
+<style>
+:root { color-scheme: dark; --bg:#101418; --panel:#1a222b; --line:#30404f; --text:#f1f5f9; --muted:#9fb1c3; --accent:#5eead4; }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:18px/1.5 system-ui,sans-serif; }
+main { max-width:620px; margin:auto; padding:20px 16px 48px; }
+header { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:18px; }
+h1 { margin:0; font-size:1.7rem; } h2 { font-size:1rem; color:var(--muted); margin:0 0 10px; }
+.sub { color:var(--accent); font-size:.9rem; }
+section { background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:16px; margin-bottom:14px; }
+textarea { width:100%; min-height:76px; resize:vertical; font:inherit; color:var(--text); background:#0d1217; border:1px solid var(--line); border-radius:10px; padding:10px; }
+button { min-height:52px; border:0; border-radius:12px; padding:0 16px; font:inherit; font-weight:600; color:#06201c; background:var(--accent); cursor:pointer; }
+button:active { transform:scale(.98); } button:disabled { opacity:.5; }
+.row { display:flex; gap:8px; margin-top:10px; } .row button { flex:1; }
+.grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; } .grid button:nth-child(odd) { grid-column:1; }
+.secondary { background:#263545; color:var(--text); }
+input[type=range] { width:100%; accent-color:var(--accent); min-height:44px; }
+pre { margin:0; max-height:260px; overflow:auto; white-space:pre-wrap; word-break:break-word; font:14px/1.5 ui-monospace,monospace; background:#0d1217; border-radius:10px; padding:10px; }
+#response { font-size:1.1rem; white-space:pre-wrap; }
+</style>
+</head>
+<body>
+<main>
+<header><h1>小飞</h1><span class="sub">FreeTV · Linux TV</span></header>
+<section>
+<h2>对电视说</h2>
+<textarea id="command" placeholder="例如：小飞，播放流浪地球"></textarea>
+<div class="row"><button id="send">发送指令</button></div>
+</section>
+<section>
+<h2>快捷遥控</h2>
+<div class="grid">
+<button data-text="小飞，打开 Kodi">打开 Kodi</button>
+<button data-text="小飞，播放流浪地球">播放本地电影</button>
+<button data-text="现在播放状态">查看播放状态</button>
+<button data-text="第二个">选择候选 2</button>
+</div>
+</section>
+<section>
+<h2>音量 <span id="volumeValue" class="sub">—</span></h2>
+<input id="volume" type="range" min="0" max="100" step="1" value="30" aria-label="音量">
+<div class="row"><button id="setVolume">设置音量</button><button class="secondary" id="refresh">刷新状态</button></div>
+</section>
+<section><h2>小飞回复</h2><div id="response">正在连接…</div></section>
+<section><h2>TV 状态</h2><pre id="status">—</pre></section>
+<section><h2>最近审计</h2><pre id="audit">—</pre></section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let sessionId = "web-" + Math.random().toString(36).slice(2, 10);
+async function api(path, body) {
+  const options = body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {};
+  const response = await fetch(path, options);
+  return response.json();
+}
+function showResponse(text) { $("response").textContent = text; }
+function describe(result) {
+  if (result.response) return result.response;
+  if (result.observation) {
+    const page = result.observation.page;
+    return page.state === "playing" ? "正在播放 " + page.title : page.state === "paused" ? "已暂停 " + page.title : "Kodi 空闲";
+  }
+  const item = result.results && result.results[0];
+  if (result.error && result.error.code === "CONFIRM_REQUIRED") {
+    return "需要本机终端确认（30 秒内有效），确认码：" + result.error.details.confirm_id;
+  }
+  if (result.error) return "未执行：" + result.error.code + (result.error.message ? " · " + result.error.message : "");
+  if (item && item.error && item.error.code === "CONFIRM_REQUIRED") {
+    return "需要本机终端确认（30 秒内有效），确认码：" + item.error.details.confirm_id;
+  }
+  if (item && item.error) return "未执行：" + item.error.code + " · " + item.error.message;
+  if (item && item.result && item.result.volume !== undefined) {
+    $("volume").value = item.result.volume; $("volumeValue").textContent = item.result.volume;
+    return "音量已调整为 " + item.result.volume;
+  }
+  return result.ok ? "完成" : "未完成，请查看审计";
+}
+async function command(text) {
+  if (!text.trim()) return showResponse("请输入指令");
+  showResponse("小飞正在处理…");
+  try { showResponse(describe(await api("/api/command", { text, session_id: sessionId }))); }
+  catch (error) { showResponse("连接失败：" + error.message); }
+  await refresh(false);
+}
+async function refresh(updateResponse = true) {
+  try {
+    const status = await api("/api/status");
+    $("status").textContent = JSON.stringify(status.observation || status.error, null, 2);
+    if (updateResponse && status.error) showResponse(describe(status));
+    const audit = await api("/api/audit?limit=8");
+    $("audit").textContent = audit.events.map(event => event.ts + "  " + event.event + "  " + event.decision).join("\n") || "暂无记录";
+  } catch (error) { $("status").textContent = "连接失败：" + error.message; }
+}
+$("send").onclick = () => command($("command").value);
+$("command").addEventListener("keydown", event => {
+  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") command($("command").value);
+});
+document.querySelectorAll("[data-text]").forEach(button => button.onclick = () => command(button.dataset.text));
+$("volume").oninput = () => { $("volumeValue").textContent = $("volume").value; };
+$("setVolume").onclick = async () => {
+  const level = Number($("volume").value);
+  try {
+    showResponse(describe(await api("/api/tool", { tool: "device.set_volume", arguments: { volume: level, stream: "media" }, session_id: sessionId })));
+  } catch (error) { showResponse("连接失败：" + error.message); }
+  await refresh(false);
+};
+$("refresh").onclick = () => { refresh(); };
+refresh().then(() => showResponse("小飞已就绪，输入指令或点击快捷遥控。"));
+</script>
+</body>
+</html>
