@@ -108,7 +108,7 @@ adb uninstall com.bytedance.android.doubaoime
 
 本机实查结果：
 
-- 官方接口 `GET https://shurufa.doubao.com/api/v1/app/download_url?platform=android` 返回 HTTP/2 `200`，JSON 包含 `code: 0`、`version_name: "V1.5.11"`、`version_code: 100511012`、`release_date: "2026.12.21"`，下载地址为  
+- 官方接口 `GET https://shurufa.doubao.com/api/v1/app/download_url?platform=android` 返回 HTTP/2 `200`，JSON 包含 `code: 0`、`version_name: "V1.5.11"`、`version_code: 100511012`、`release_date: "2026.12.21"`，下载地址为
   `https://lf-wave.doubaocdn.com/obj/doubao-ime/app/android/doubaoime_v1.5.11_100511012_official_arm64_release.apk`。
 - 对上述 URL 执行 `HEAD` 返回 HTTP/2 `200`，`content-type: application/vnd.android.package-archive`，`content-length: 188711059`，`last-modified: Mon, 21 Dec 2026 07:17:06 GMT`。
 - 下载后的完整 APK 实测 SHA-256：`5ee7d4d6d022cdcaa235acffb1d34bfd6d4575f7f7cf3d3e6dfd7f85e6c47b48`；前 4 字节为 `50 4b 03 04`（ZIP/APK 文件头）。
