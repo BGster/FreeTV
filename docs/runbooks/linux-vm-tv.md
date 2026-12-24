@@ -11,6 +11,8 @@
 | 兜底播放器 | mpv apt 包 | 白名单 `app.launch` 启动；首版主链路仍用 Kodi |
 | 媒体 | ffmpeg 生成的真实 MP4 + 可配置本地媒体库 + IPTV M3U + 可选 Jellyfin 薄适配 | 离线、可重复、无版权素材依赖；支持接入真实媒体目录、频道列表和局域网媒体服务器 |
 | 离线语音 | WAV 校验 + 可插拔 ASR 命令 + 本地 TTS（`espeak-ng` 或命令式 Piper 等） | 按键说话（按需上传/读取 WAV），无常驻麦克风/KWS 守护进程 |
+| Fcitx5 语音输入 | `fcitx5` + `fcitx5-voice-input`（火山引擎豆包流式 ASR） | 桌面/Web 场景语音直接上屏；Web Remote 增加语音文本直输区。不部署本地 ASR 模型；上游暂无 arm64 预编译包时按脚本指引源码编译 |
+| 健康诊断 | `freetv doctor [--json]` | 只读检查 Kodi、Web Remote、Jellyfin、TTS、ASR、Fcitx5、systemd；关键项失败非零退出 |
 | 助手 | Python 3.11 标准库 + FreeTV 五工具 Gateway | 中文 Planner、Policy、审计、CLI/MCP/Web |
 
 ```mermaid
@@ -28,6 +30,7 @@ flowchart TD
     T --> M[本地媒体库 / IPTV M3U]
     T -.->|可选| JF[Jellyfin REST + 直链 stream]
     T --> TTS[espeak-ng / 本地 TTS] --> A[aplay 非阻塞播放]
+    V2[Fcitx5 语音输入上屏 / 网页文本框] -->|POST /api/command| W
 ```
 
 Kodi 通过 systemd 服务 `freetv-kodi.service` 运行，独立用户为 `freetv`，图形显示为 `:99`。首版没有 GPU 硬解、云端模型、任意 shell、任意文件路径或公网认证体系。
@@ -47,7 +50,8 @@ Kodi 通过 systemd 服务 `freetv-kodi.service` 运行，独立用户为 `freet
 3. 安装 Kodi、mpv、Xvfb、ffmpeg、`espeak-ng` 与 Python，创建独立用户、配置和演示媒体；
 4. 写入 Kodi Web/JSON-RPC 与 ALSA 配置，启动 `freetv-kodi.service`；
 5. 写入 `/etc/freetv/freetv.env`（仅首次，生成合成 Jellyfin API key；权限 0640 `root:freetv`）并安装 `/opt/freetv/bin/freetv`、`freetv-web.service`；
-6. 重启服务，检查转发端口并执行真实 guest/host 验收。
+6. 安装 `fcitx5` 基础包并运行 `scripts/install-fcitx5-voice-input.sh --install`（幂等：检测/安装 `fcitx5-voice-input`、写入 `~/.config/fcitx5/conf/voiceinput*.conf` 骨架；arm64 无预编译包时打印手动编译步骤并跳过，不中断 provision）；
+7. 重启服务，检查转发端口并执行真实 guest/host 验收。
 
 资源为 4 CPU、4 GiB 内存、20 GiB 磁盘。镜像已配置 `/tmp/freetv` writable mount；provision 也显式验证此挂载，失败就停止。
 
@@ -71,7 +75,7 @@ limactl shell --workdir /tmp freetv-linux -- systemctl status freetv-kodi --no-p
 | --- | --- | --- |
 | `http://127.0.0.1:8080/jsonrpc` | Kodi JSON-RPC | HTTP POST，首版无认证，只转发到宿主机 loopback |
 | `http://127.0.0.1:8080/` | Kodi Web UI（镜像提供 Chorus2 时） | 与 JSON-RPC 共用 Kodi Web 服务；不额外开放 8081 |
-| `http://127.0.0.1:8090/` | FreeTV Web Remote | 中文命令、语音 WAV、候选、音量、状态与最近审计 |
+| `http://127.0.0.1:8090/` | FreeTV Web Remote | 中文命令、语音 WAV、语音文本直输（Fcitx5 上屏文本）、候选、音量、状态与最近审计 |
 
 停止脚本同时停止宿主端口转发；不会删除 VM。再次启动使用上面的 start 命令。不要把这两个无认证服务直接暴露到 LAN/公网。
 
@@ -80,6 +84,8 @@ limactl shell --workdir /tmp freetv-linux -- systemctl status freetv-kodi --no-p
 ### Web Remote
 
 宿主机浏览器打开 <http://127.0.0.1:8090>。页面无外部 JS/CSS 资源，可用于手机尺寸浏览器；默认只绑定宿主机 loopback，因此其他设备需自行建立受控 SSH 隧道。页面会读取 `/api/library` 展示本地媒体、IPTV 频道和 Jellyfin 媒体，点击即可一键播放；多候选时可在输入框发送序号（如 `第二个`）。页面底部提供离线语音区：可选择 WAV 文件发送，或按住按钮录音后松开（把录音编码为 WAV 上传到 `POST /api/voice`）。
+
+页面还提供「语音文本直输（Fcitx5）」区：在桌面环境用 Fcitx5 + `fcitx5-voice-input` 把豆包语音识别文本上屏到文本框（或直接键入），按 Enter 发送到 `/api/command`；勾选「自动发送」或访问 `/?autosend=1` 后，停止输入约 0.8 秒自动提交。默认关闭自动发送，避免误触发。
 
 可尝试：
 
@@ -146,7 +152,7 @@ limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/free
 - **CLI**：`freetv voice --wav <path> [--session-id <id>]`。
 - **Web**：`POST /api/voice`，支持原始 WAV（`Content-Type: audio/wav`）或 JSON `{"wav_base64": "...", "session_id": "..."}`；超限返回 413/400 结构化错误。
 - **TTS 配置**：`FREETV_TTS_BACKEND=auto|espeak|command|none`、`FREETV_TTS_COMMAND`（支持 `{text}` / `{out}` 占位符；无 `{text}` 时文本经 stdin 传入，便于 Piper 等工具）、`FREETV_TTS_PLAY=1|0`、`FREETV_TTS_VOICE`（默认 `cmn`）。`ui.notify(speak=true)` 在 Kodi 通知之外尝试合成 WAV 到状态目录 `tts/`，有 `aplay` 时非阻塞播放；不可用时降级为 `spoke=false`，Kodi 通知仍送达。审计事件 `feedback.tts` 记录 `spoke`、`backend`、`artifact`、`bytes`。
-- **VM 默认配置**：provision 安装 `espeak-ng`，验收可验证真实离线中文 TTS（非空 WAV、`spoke=true`、`feedback.tts` 审计）和真实 `aplay` 调用。`/etc/freetv/freetv.env` 中的 `FREETV_ASR_COMMAND` 默认指向 `tests/fake_asr.py`，仅作为无模型的离线演示/验收占位；接入真实模型时替换为 whisper.cpp 或 sherpa-onnx 包装命令并重启服务。
+- **VM 默认配置**：provision 安装 `espeak-ng`，验收可验证真实离线中文 TTS（非空 WAV、`spoke=true`、`feedback.tts` 审计）和真实 `aplay` 调用。`/etc/freetv/freetv.env` 中的 `FREETV_ASR_COMMAND` 默认指向 `tests/fake_asr.py`，仅作为无模型的离线演示/验收占位；它保留为按键说话/离线兜底链路，与 Fcitx5 云端语音输入互不替代。
 - 示例：
 
 ```bash
@@ -158,6 +164,33 @@ limactl shell --workdir /tmp freetv-linux -- sudo -u freetv env \
   FREETV_ASR_COMMAND='python3 /tmp/freetv/tests/fake_asr.py' \
   /opt/freetv/bin/freetv voice --wav /var/lib/freetv/state/voice.wav
 ```
+
+### Fcitx5 豆包语音输入（桌面 / Web 直输）
+
+面向有桌面会话和麦克风的 Linux 环境：`fcitx5-voice-input` 通过火山引擎豆包流式 ASR 识别语音，并把文本直接 commit 到当前焦点输入框；在 Web Remote 中焦点落在「语音文本直输（Fcitx5）」文本框时即可上屏后按 Enter 发送。
+
+```bash
+# 检测 + 安装（幂等；账号密钥不落仓库）
+scripts/install-fcitx5-voice-input.sh --check
+scripts/install-fcitx5-voice-input.sh --install --home "$HOME" --user "$USER"
+# 仅重写配置骨架（API Key 来自环境变量，不会回显）
+FREETV_VOLC_API_KEY="$FREETV_VOLC_API_KEY" \
+  scripts/install-fcitx5-voice-input.sh --config-only --force-config
+```
+
+- **配置**：写入 `~/.config/fcitx5/conf/voiceinput.conf`（`ActiveBackend=volcengine`）和 `voiceinput-volcengine.conf`（默认 `Endpoint=wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async`、`ResourceId=volc.seedasr.sauc.duration`；密钥模式 `FREETV_VOLC_AUTH_MODE=api_key|app_access_key`，对应 `FREETV_VOLC_API_KEY` 或 `FREETV_VOLC_APP_KEY`+`FREETV_VOLC_ACCESS_KEY`，文件权限 0600）。
+- **平台差异**：上游 Release 仅提供 amd64 `.deb`/rpm，Ubuntu/Debian arm64 暂无预编译包。脚本会安装 `fcitx5` 基础包、写入配置骨架，并在无匹配资产时打印源码编译/ONNX Runtime 手动步骤、以退出码 3 跳过插件安装；`freetv doctor` 中 `fcitx5` 报 `warn`。
+- **验证**：装好插件后重启 fcitx5/会话，确认 `fcitx5 --version`、`/usr/lib/*/fcitx5/voice-input-addon.so` 与配置存在；真实语音上屏需桌面会话的 PulseAudio/PipeWire 麦克风与公网可达的火山 ASR 额度，headless Lima VM 无法验证真实上屏。
+- **与 WAV ASR 的关系**：Fcitx5 负责桌面/Web 的语音转文本，WAV `POST /api/voice` / `freetv voice --wav` 继续作为按键说话与离线兜底；两条链路最终都进入同一 Planner/Gateway/Policy/Audit。
+
+### 健康诊断 `freetv doctor`
+
+```bash
+freetv doctor            # 人读文本，任一关键项失败返回非零
+freetv doctor --json     # 机器可读 JSON（验收脚本使用）
+```
+
+只读检查项：Kodi JSON-RPC Ping（关键）、Web Remote `/api/status`（关键）、Jellyfin 配置/可达性（可选，不泄露 key）、TTS（`espeak-ng` 或命令，可选）、ASR（command/auto/none，关键）、Fcitx5 + voiceinput 插件与配置（可选）、systemd 服务状态（`systemctl is-active freetv-kodi.service freetv-web.service`，无 systemd 时优雅 `skipped`）。
 
 ### Orca Planner（可选）
 
@@ -184,7 +217,8 @@ python3 -m unittest discover -s tests -t . -v
 
 ```bash
 bash -n scripts/linux-vm-start.sh scripts/linux-vm-stop.sh \
-  scripts/linux-vm-status.sh scripts/linux-vm-acceptance.sh linux-vm/provision.sh
+  scripts/linux-vm-status.sh scripts/linux-vm-acceptance.sh linux-vm/provision.sh \
+  scripts/install-fcitx5-voice-input.sh
 python3 -m py_compile freetv/*.py linux-vm/acceptance.py tests/*.py
 limactl validate linux-vm/freetv.yaml
 ```
@@ -196,7 +230,7 @@ FREETV_EVIDENCE_DIR=/private/var/folders/0j/f3m673v518s6c7_sgrfwftd40000gn/T/ope
   ./scripts/linux-vm-acceptance.sh
 ```
 
-验收链覆盖：Kodi Ping/版本 → 中文启动和本地媒体播放并验证播放位置前进 → 模糊候选与 `第二个` 多轮选择 → IPTV sample M3U 频道真实 `Player.Open` 与播放位置前进 → 音量 37 真实回读 → 高音量 R2 无确认拒绝 → Input 暂停/继续及 speed 0/1 → Kodi 通知 → 状态读取 → 真实 MCP stdio → 真实 `espeak-ng` 离线 TTS（非空 WAV、`spoke=true`、`feedback.tts` 审计）→ 真实 `freetv voice --wav`（WAV 校验、命令式 ASR、`source=voice`、会话内 TTS）→ 本机 fake Jellyfin HTTP 服务器（真实 Kodi 播放 Jellyfin stream URL 且播放位置前进、`/api/library` 展示、未启动时降级为空、API key 不入审计/响应）→ Web Remote `/api/voice` 原始 WAV 上传与 `/api/tool` Jellyfin 一键播放 → 宿主机 8080/8090 调用（含 `/api/library` 与语音上传）。结果写入 `acceptance.json`，原始日志、服务状态、版本、语音输入 WAV 和宿主机响应保存到证据目录。
+验收链覆盖：Kodi Ping/版本 → 中文启动和本地媒体播放并验证播放位置前进 → 模糊候选与 `第二个` 多轮选择 → IPTV sample M3U 频道真实 `Player.Open` 与播放位置前进 → 音量 37 真实回读 → 高音量 R2 无确认拒绝 → Input 暂停/继续及 speed 0/1 → Kodi 通知 → 状态读取 → 真实 MCP stdio → 真实 `espeak-ng` 离线 TTS（非空 WAV、`spoke=true`、`feedback.tts` 审计）→ 真实 `freetv voice --wav`（WAV 校验、命令式 ASR、`source=voice`、会话内 TTS）→ 本机 fake Jellyfin HTTP 服务器（真实 Kodi 播放 Jellyfin stream URL 且播放位置前进、`/api/library` 展示、未启动时降级为空、API key 不入审计/响应）→ Web Remote `/api/voice` 原始 WAV 上传与 `/api/tool` Jellyfin 一键播放 → guest `freetv doctor --json`（断言各检查项与无 key 泄露）、`scripts/install-fcitx5-voice-input.sh --check` 与 Fcitx5 检测（证据 `guest-doctor.json`、`guest-fcitx5-check.txt`）→ 宿主机 8080/8090 调用（含 `/api/library`、语音上传、`POST /api/command` 语音文本直输 `小飞，播放流浪地球`，证据 `host-web-voice-text.json`）。结果写入 `acceptance.json`，原始日志、服务状态、版本、语音输入 WAV 和宿主机响应保存到证据目录。
 
 查看运行数据：
 
@@ -215,7 +249,10 @@ limactl shell --workdir /tmp freetv-linux -- journalctl -u freetv-kodi -n 100 --
 - **Jellyfin 未显示**：确认 `/etc/freetv/freetv.env` 中 `FREETV_JELLYFIN_URL` 可达且 `FREETV_JELLYFIN_API_KEY` 已配置（不要在日志中打印 key），然后重启 `freetv-web.service`；不可达时 `/api/library` 的 `jellyfin` 会降级为空数组。
 - **语音无转写**：检查 `FREETV_ASR_BACKEND` 与 `FREETV_ASR_COMMAND`；命令必须能从 stdout 输出非空文本并以 WAV 路径作为参数。WAV 必须是 PCM RIFF/WAVE 且不超过 30 秒/5 MiB。
 - **没有语音反馈**：`ui.notify(speak=true)` 在找不到 `espeak-ng`/配置命令或合成失败时返回 `spoke=false` 并继续送达 Kodi 通知；查看审计 `feedback.tts` 的 `decision`（`allow`/`fallback`）与 `artifact`。
+- **Fcitx5/voiceinput 未安装或无法语音上屏**：先跑 `freetv doctor` 和 `scripts/install-fcitx5-voice-input.sh --check`。确认 `fcitx5` 已安装、`/usr/lib/*/fcitx5/voice-input-addon.so` 与 `~/.config/fcitx5/conf/voiceinput-volcengine.conf` 存在；Ubuntu arm64 上游暂无预编译包时按脚本输出从源码编译。确认当前桌面使用 fcitx5（`im-config -n fcitx5`/重新登录）、麦克风经 PulseAudio/PipeWire 可用、`FREETV_VOLC_*` 已注入且有公网与火山 ASR 额度；运行日志里不要打印 key 值。
+- **Web 语音文本没有自动发送**：确认勾选「自动发送」或 URL 带 `?autosend=1`，并在文本框停止输入约 0.8 秒；默认需按 Enter 手动发送。
+- **`freetv doctor` 退出非零**：查看输出中 `[fail]` 项；关键项为 Kodi Ping、Web `/api/status`、ASR、systemd。Jellyfin/TTS/Fcitx5 为可选或告警项，不单独导致失败。
 
 ## 7. 已知限制与下一步
 
-当前已支持本地媒体库（多目录递归）、IPTV M3U/M3U8、Jellyfin 薄适配、多轮候选选择、可选 Orca Planner、按需 WAV 离线语音（命令式 ASR + espeak-ng/命令式 TTS）与 Web Remote 媒体库浏览/一键播放/语音上传。语音没有常驻 KWS/唤醒词监听，VM 默认 ASR 是验收占位脚本，尚未内置 whisper.cpp/sherpa-onnx 模型权重；Jellyfin 仅覆盖搜索、列表和直链播放，不含账号登录、收藏、转码控制与远端字幕；仍没有在线影视搜索、账号体系、GPU 硬解或真实硬件适配；公网 IPTV 播放依赖上游流和 VM 网络。建议下一步接入真实离线 ASR 模型包装命令（whisper.cpp 或 sherpa-onnx），并在选定硬件上验证显示、硬解、音频和遥控。
+当前已支持本地媒体库（多目录递归）、IPTV M3U/M3U8、Jellyfin 薄适配、多轮候选选择、可选 Orca Planner、按需 WAV 离线语音（命令式 ASR + espeak-ng/命令式 TTS）、Fcitx5 豆包语音输入（桌面/Web 文本直输）与 `freetv doctor` 健康诊断。语音没有常驻 KWS/唤醒词监听，不再自部署本地 ASR 模型权重；WAV command ASR 仍是离线占位/兜底链路；Fcitx5 链路依赖用户火山引擎账号额度与公网，上游暂无 arm64 预编译包（VM 需源码编译插件），headless VM 无麦克风桌面会话无法验证真实语音上屏；Jellyfin 仅覆盖搜索、列表和直链播放，不含账号登录、收藏、转码控制与远端字幕；仍没有在线影视搜索、账号体系、GPU 硬解或真实硬件适配；公网 IPTV 播放依赖上游流和 VM 网络。建议下一步在有音频/显示的真实 Linux 硬件上验证 Fcitx5 语音上屏与显示、硬解、音频、遥控，并继续按需打磨 Web/TV 交互。

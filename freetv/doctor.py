@@ -1,0 +1,254 @@
+"""Read-only health diagnostics for a FreeTV runtime (`freetv doctor`)."""
+
+from __future__ import annotations
+
+import glob
+import http.client
+import json
+import os
+import shlex
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+
+def _http_json(
+    url: str, payload: dict[str, Any] | None = None, timeout: float = 2.0
+) -> tuple[int, Any]:
+    parts = urlsplit(url)
+    if parts.scheme not in {"http", "https"} or not parts.hostname:
+        raise ValueError(f"unsupported URL: {url}")
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    connection_class = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    connection = connection_class(parts.hostname, port, timeout=timeout)
+    path = parts.path or "/"
+    if parts.query:
+        path += "?" + parts.query
+    body = None if payload is None else json.dumps(payload).encode()
+    headers = {"Content-Type": "application/json"} if body is not None else {}
+    try:
+        connection.request("POST" if body is not None else "GET", path, body=body, headers=headers)
+        response = connection.getresponse()
+        raw = response.read().decode("utf-8", "replace")
+        status = response.status
+    finally:
+        connection.close()
+    try:
+        return status, json.loads(raw)
+    except json.JSONDecodeError:
+        return status, raw
+
+
+def _check(name: str, status: str, detail: str, *, critical: bool, **extra: Any) -> dict[str, Any]:
+    return {"name": name, "status": status, "critical": critical, "detail": detail, **extra}
+
+
+def check_kodi(kodi_url: str, timeout: float) -> dict[str, Any]:
+    try:
+        status, payload = _http_json(
+            kodi_url, {"jsonrpc": "2.0", "id": "doctor", "method": "JSONRPC.Ping"}, timeout
+        )
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        return _check("kodi", "fail", f"{kodi_url}: {error}", critical=True)
+    if status == 200 and isinstance(payload, dict) and payload.get("result") == "pong":
+        return _check("kodi", "ok", f"JSONRPC.Ping -> pong ({kodi_url})", critical=True)
+    return _check("kodi", "fail", f"unexpected ping response: {payload!r}", critical=True)
+
+
+def check_web(web_url: str, timeout: float) -> dict[str, Any]:
+    url = web_url.rstrip("/")
+    try:
+        status, payload = _http_json(url + "/api/status", None, timeout)
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        return _check("web", "fail", f"{url}/api/status: {error}", critical=True)
+    if status == 200 and isinstance(payload, dict) and payload.get("ok") is True:
+        planner = payload.get("planner", "unknown")
+        return _check("web", "ok", f"{url}/api/status ok (planner={planner})", critical=True, planner=planner)
+    detail = "unexpected status response"
+    if isinstance(payload, dict) and payload.get("error"):
+        detail = f"status error: {payload['error'].get('code', 'unknown')}"
+    return _check("web", "fail", f"{url}/api/status: {detail}", critical=True)
+
+
+def check_jellyfin(env: dict[str, str], timeout: float) -> dict[str, Any]:
+    url = env.get("FREETV_JELLYFIN_URL", "").strip()
+    has_key = bool(env.get("FREETV_JELLYFIN_API_KEY", "").strip())
+    if not url and not has_key:
+        return _check("jellyfin", "skipped", "not configured", critical=False, configured=False, reachable=False)
+    if not url or not has_key:
+        return _check(
+            "jellyfin", "warn", "incomplete configuration (URL and API key are both required)",
+            critical=False, configured=False, reachable=False,
+        )
+    try:
+        status, _ = _http_json(url.rstrip("/") + "/System/Info/Public", None, timeout)
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        return _check(
+            "jellyfin", "warn", f"configured but unreachable: {error}",
+            critical=False, configured=True, reachable=False,
+        )
+    if 200 <= status < 500:
+        suffix = "" if status == 200 else f" (HTTP {status} from /System/Info/Public)"
+        return _check("jellyfin", "ok", f"configured and reachable ({url}){suffix}", critical=False, configured=True, reachable=True)
+    return _check(
+        "jellyfin", "warn", f"configured but health endpoint returned HTTP {status}",
+        critical=False, configured=True, reachable=False,
+    )
+
+
+def check_tts(env: dict[str, str]) -> dict[str, Any]:
+    backend = (env.get("FREETV_TTS_BACKEND", "auto").strip().lower() or "auto")
+    if backend == "none":
+        return _check("tts", "skipped", "TTS disabled by configuration", critical=False)
+    if env.get("FREETV_TTS_COMMAND", "").strip():
+        return _check("tts", "ok", "command backend configured", critical=False)
+    if backend == "command":
+        return _check("tts", "fail", "FREETV_TTS_BACKEND=command but FREETV_TTS_COMMAND is empty", critical=False)
+    for name in ("espeak-ng", "espeak"):
+        path = shutil.which(name)
+        if path:
+            return _check("tts", "ok", f"{name} found at {path}", critical=False, binary=path)
+    return _check("tts", "warn", "no local TTS tool found (espeak-ng/espeak)", critical=False)
+
+
+def _command_available(argv0: str) -> bool:
+    if not argv0:
+        return False
+    if os.path.sep in argv0:
+        return Path(argv0).exists()
+    return shutil.which(argv0) is not None
+
+
+def check_asr(env: dict[str, str]) -> dict[str, Any]:
+    backend = (env.get("FREETV_ASR_BACKEND", "auto").strip().lower() or "auto")
+    command = env.get("FREETV_ASR_COMMAND", "").strip()
+    if backend == "none":
+        return _check("asr", "skipped", "ASR disabled by configuration", critical=True, backend="none")
+    if backend == "command":
+        if not command:
+            return _check("asr", "fail", "FREETV_ASR_BACKEND=command but FREETV_ASR_COMMAND is empty", critical=True, backend="command")
+        try:
+            argv = shlex.split(command)
+        except ValueError as error:
+            return _check("asr", "fail", f"invalid command template: {error}", critical=True, backend="command")
+        if not _command_available(argv[0] if argv else ""):
+            return _check("asr", "fail", f"ASR command executable not found: {argv[0] if argv else ''}", critical=True, backend="command")
+        return _check("asr", "ok", f"command configured ({argv[0]})", critical=True, backend="command")
+    if backend == "auto":
+        if command:
+            try:
+                argv = shlex.split(command)
+            except ValueError as error:
+                return _check("asr", "fail", f"invalid command template: {error}", critical=True, backend="command")
+            if not _command_available(argv[0] if argv else ""):
+                return _check("asr", "fail", f"ASR command executable not found: {argv[0] if argv else ''}", critical=True, backend="command")
+            return _check("asr", "ok", f"configured command ({argv[0]})", critical=True, backend="command")
+        for name in ("whisper-cli", "sherpa-onnx"):
+            path = shutil.which(name)
+            if path:
+                return _check("asr", "ok", f"auto-detected {name} at {path}", critical=True, backend=name)
+        return _check("asr", "fail", "no ASR command or auto-detected binary available", critical=True, backend="auto")
+    return _check("asr", "fail", f"unsupported ASR backend: {backend}", critical=True, backend=backend)
+
+
+def _find_plugin() -> str | None:
+    patterns = (
+        "/usr/lib*/fcitx5/voice-input-addon.so",
+        "/usr/local/lib*/fcitx5/voice-input-addon.so",
+    )
+    for pattern in patterns:
+        matches = sorted(glob.glob(pattern))
+        if matches:
+            return matches[0]
+    return None
+
+
+def check_fcitx5(env: dict[str, str]) -> dict[str, Any]:
+    binary = shutil.which("fcitx5")
+    version = ""
+    if binary:
+        try:
+            process = subprocess.run(
+                [binary, "--version"], capture_output=True, text=True, timeout=3, check=False
+            )
+            lines = [line.strip() for line in (process.stdout or "").splitlines() if line.strip()]
+            version = lines[0] if lines else ""
+        except (OSError, subprocess.SubprocessError):
+            version = ""
+    plugin = _find_plugin()
+    addon_conf = Path("/usr/share/fcitx5/addon/voiceinput.conf").is_file()
+    home = Path(env.get("HOME") or str(Path.home()))
+    conf_dir = home / ".config" / "fcitx5" / "conf"
+    main_conf = (conf_dir / "voiceinput.conf").is_file()
+    volc_conf = (conf_dir / "voiceinput-volcengine.conf").is_file()
+    extra = {
+        "installed": bool(binary), "version": version, "plugin": plugin,
+        "addon_conf": addon_conf, "config_main": main_conf, "config_volcengine": volc_conf,
+    }
+    if binary and plugin:
+        return _check("fcitx5", "ok", f"fcitx5 {version or '(version unknown)'}; plugin at {plugin}", critical=False, **extra)
+    if binary:
+        return _check(
+            "fcitx5", "warn", "fcitx5 installed but voice-input plugin is missing", critical=False, **extra
+        )
+    return _check("fcitx5", "warn", "fcitx5 not installed (optional desktop voice input)", critical=False, **extra)
+
+
+def check_systemd() -> dict[str, Any]:
+    binary = shutil.which("systemctl")
+    if not binary:
+        return _check("systemd", "skipped", "systemctl not available", critical=True)
+    units = ["freetv-kodi.service", "freetv-web.service"]
+    try:
+        process = subprocess.run(
+            [binary, "is-active", *units], capture_output=True, text=True, timeout=5, check=False
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        return _check("systemd", "skipped", f"systemctl unavailable: {error}", critical=True)
+    states = [line.strip() for line in (process.stdout or "").splitlines() if line.strip()]
+    stderr = (process.stderr or "").strip()
+    if "not been booted with systemd" in stderr:
+        return _check("systemd", "skipped", "systemd is not running in this environment", critical=True)
+    if process.returncode == 0 and all(state == "active" for state in states) and len(states) == len(units):
+        return _check("systemd", "ok", "freetv-kodi.service and freetv-web.service active", critical=True, units=dict(zip(units, states, strict=False)))
+    detail = ", ".join(f"{unit}={state}" for unit, state in zip(units, states, strict=False)) or stderr or "unknown state"
+    return _check("systemd", "fail", f"services not active: {detail}", critical=True, units=dict(zip(units, states, strict=False)))
+
+
+def _default_web_url(env: dict[str, str]) -> str:
+    host = env.get("FREETV_WEB_HOST", "127.0.0.1")
+    port = env.get("FREETV_WEB_PORT", "8090")
+    return f"http://{host}:{port}"
+
+
+def run_doctor(
+    options: Any, *, env: dict[str, str] | None = None
+) -> dict[str, Any]:
+    environment = dict(os.environ if env is None else env)
+    timeout = float(getattr(options, "timeout", 2.0) or 2.0)
+    kodi_url = getattr(options, "kodi_url", None) or environment.get(
+        "FREETV_KODI_URL", "http://127.0.0.1:8080/jsonrpc"
+    )
+    web_url = getattr(options, "web_url", None) or _default_web_url(environment)
+    checks = [
+        check_kodi(kodi_url, timeout),
+        check_web(web_url, timeout),
+        check_jellyfin(environment, timeout),
+        check_tts(environment),
+        check_asr(environment),
+        check_fcitx5(environment),
+        check_systemd(),
+    ]
+    ok = not any(check["critical"] and check["status"] == "fail" for check in checks)
+    return {"ok": ok, "kodi_url": kodi_url, "web_url": web_url, "checks": checks}
+
+
+def format_report(report: dict[str, Any]) -> list[str]:
+    lines = [f"ok: {str(report['ok']).lower()}"]
+    for check in report["checks"]:
+        label = check["status"].upper()
+        critical = "" if check["critical"] else " (optional)"
+        lines.append(f"[{label}] {check['name']}{critical}: {check['detail']}")
+    return lines

@@ -54,6 +54,15 @@ pre { margin:0; max-height:260px; overflow:auto; white-space:pre-wrap; word-brea
 <div id="voiceHint" class="library-label">选择 WAV 文件上传，或按住按钮录音后松开发送（需要浏览器麦克风权限）。</div>
 </section>
 <section>
+<h2>语音文本直输（Fcitx5）</h2>
+<textarea id="voiceText" placeholder="用 Fcitx5 豆包语音输入上屏文本，按 Enter 或自动发送"></textarea>
+<div class="row">
+<button id="sendVoiceText">发送文本</button>
+<label class="library-label" style="display:flex;align-items:center;gap:8px;margin:0;flex:1"><input type="checkbox" id="autoSend"> 自动发送</label>
+</div>
+<div class="library-label">默认手动发送；勾选“自动发送”或打开 <code>?autosend=1</code> 后，上屏文本停顿约 0.8 秒自动提交到 /api/command。</div>
+</section>
+<section>
 <h2>媒体库与 IPTV 频道</h2>
 <div id="library" class="library-grid">正在加载…</div>
 </section>
@@ -172,6 +181,38 @@ $("send").onclick = () => command($("command").value);
 $("command").addEventListener("keydown", event => {
   if ((event.ctrlKey || event.metaKey) && event.key === "Enter") command($("command").value);
 });
+const voiceText = $("voiceText");
+const autoSend = $("autoSend");
+let voiceTimer = null;
+let voiceComposing = false;
+const autoParam = new URLSearchParams(location.search).get("autosend");
+let storedAuto = false;
+try { storedAuto = localStorage.getItem("freetv.autoSend") === "1"; } catch (error) { storedAuto = false; }
+autoSend.checked = autoParam === null ? storedAuto : autoParam === "1";
+function submitVoiceText() {
+  const text = voiceText.value.trim();
+  if (!text) return;
+  voiceText.value = "";
+  command(text);
+}
+function scheduleVoiceSubmit() {
+  clearTimeout(voiceTimer);
+  voiceTimer = setTimeout(() => { if (!voiceComposing) submitVoiceText(); }, 800);
+}
+autoSend.onchange = () => {
+  try { localStorage.setItem("freetv.autoSend", autoSend.checked ? "1" : "0"); } catch (error) { /* storage may be disabled */ }
+};
+voiceText.addEventListener("compositionstart", () => { voiceComposing = true; clearTimeout(voiceTimer); });
+voiceText.addEventListener("compositionend", () => { voiceComposing = false; if (autoSend.checked) scheduleVoiceSubmit(); });
+voiceText.addEventListener("input", () => { if (autoSend.checked && !voiceComposing) scheduleVoiceSubmit(); });
+voiceText.addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    clearTimeout(voiceTimer);
+    submitVoiceText();
+  }
+});
+$("sendVoiceText").onclick = () => { clearTimeout(voiceTimer); submitVoiceText(); };
 document.querySelectorAll("[data-text]").forEach(button => button.onclick = () => command(button.dataset.text));
 $("volume").oninput = () => { $("volumeValue").textContent = $("volume").value; };
 $("setVolume").onclick = async () => {

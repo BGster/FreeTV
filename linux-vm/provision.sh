@@ -15,6 +15,9 @@ apt-get install -y --no-install-recommends \
 if apt-cache show kodi-webinterface-chorus2 >/dev/null 2>&1; then
   apt-get install -y --no-install-recommends kodi-webinterface-chorus2
 fi
+if ! apt-get install -y --no-install-recommends fcitx5; then
+  echo "[provision] WARN: fcitx5 base package unavailable; install fcitx5 manually" >&2
+fi
 
 if ! id freetv >/dev/null 2>&1; then
   useradd --system --home-dir "$STATE" --create-home --shell /usr/sbin/nologin freetv
@@ -85,5 +88,15 @@ EOF
   unset JELLYFIN_KEY
   chown root:freetv /etc/freetv/freetv.env
   chmod 0640 /etc/freetv/freetv.env
+fi
+
+if [[ -x "$REPO/scripts/install-fcitx5-voice-input.sh" ]]; then
+  VOICEINPUT_RC=0
+  bash "$REPO/scripts/install-fcitx5-voice-input.sh" --install --home "$STATE" --user freetv || VOICEINPUT_RC=$?
+  case "$VOICEINPUT_RC" in
+    0) echo "[provision] fcitx5-voice-input: installed/configured" ;;
+    3) echo "[provision] fcitx5-voice-input: plugin package unavailable upstream; config skeleton written, see manual build steps above" ;;
+    *) echo "[provision] WARN: fcitx5-voice-input setup exited $VOICEINPUT_RC" >&2 ;;
+  esac
 fi
 systemctl daemon-reload
