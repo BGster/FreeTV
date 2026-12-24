@@ -105,6 +105,10 @@ def _parser() -> argparse.ArgumentParser:
     mcp.add_argument("--read-only", action="store_true", help="expose schemas but reject tools/call for untrusted planning clients")
     config = commands.add_parser("mcp-config", help="print an isolated OpenCode config for registering the FreeTV MCP server")
     config.add_argument("--read-only", action="store_true")
+    doctor = commands.add_parser("doctor", help="run read-only health checks for the FreeTV runtime")
+    doctor.add_argument("--json", dest="as_json", action="store_true", help="print the report as JSON")
+    doctor.add_argument("--web-url", default=None, help="Web Remote base URL (default: FREETV_WEB_HOST/FREETV_WEB_PORT)")
+    doctor.add_argument("--timeout", type=float, default=2.0, help="per-check HTTP timeout in seconds")
     commands.add_parser("verify", help="run the complete offline acceptance suite")
     return parser
 
@@ -192,6 +196,16 @@ def main(argv: list[str] | None = None) -> int:
     options = _parser().parse_args(argv)
     if options.command == "verify":
         return _verify()
+    if options.command == "doctor":
+        from .doctor import format_report, run_doctor
+
+        report = run_doctor(options)
+        if options.as_json:
+            _print(report)
+        else:
+            for line in format_report(report):
+                print(line)
+        return 0 if report["ok"] else 1
     options.state_dir.mkdir(parents=True, exist_ok=True)
     if options.command == "confirm":
         try:

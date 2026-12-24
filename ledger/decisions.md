@@ -2,6 +2,16 @@
 
 按时间倒序记录全局决策与流程变更。
 
+## 2026-12-25 · 语音输入改走 Fcitx5 + 火山引擎豆包流式 ASR，不自部署本地 ASR 模型
+
+- **决定**：不再引入 sherpa-onnx / whisper.cpp 模型权重；Linux 桌面与 Web 场景的语音输入改用 `fcitx5-voice-input` 插件 + 火山引擎豆包流式 ASR（识别结果直接上屏到当前输入框）。Web Remote 增加「语音文本直输」区，支持 Enter 手动发送与可选自动提交 `/api/command`。现有 `freetv voice --wav` / `POST /api/voice` 的 WAV command ASR 保留为离线兜底与验收链路，两条链路共用 Planner/Gateway/Policy/Audit。
+- **理由**：豆包流式云端识别直接上屏，无需托管模型权重与 arm64 推理维护，体验与复杂度优于自部署；WAV command 链路继续保证离线可测与无常驻监听边界。
+- **否决方案**：自部署 sherpa-onnx / whisper.cpp 模型权重（体积、下载、硬件与更新成本）；自研 KWS/常驻唤醒（误唤醒、功耗与维护成本高）；将火山 key 落盘仓库或明文 provision（违反凭据红线）。
+- **边界与降级**：火山 ASR 依赖公网与用户账号额度；秘钥仅从环境变量注入，配置文件权限 0600，文档/日志只写变量名。上游 Release 目前无 Ubuntu arm64 预编译包，VM provision 安装 `fcitx5` 并写入配置骨架，插件未匹配时打印手动编译步骤并跳过（退出码 3）；`freetv doctor` 将 `fcitx5` 作为非关键项 `warn` 展示。
+- **落档**：[`../docs/research/fcitx5-doubao-voice.md`](../docs/research/fcitx5-doubao-voice.md)、[`tickets/fcitx5-doubao-voice.md`](tickets/fcitx5-doubao-voice.md)、[`../docs/runbooks/linux-vm-tv.md`](../docs/runbooks/linux-vm-tv.md)。
+
+---
+
 ## 2026-12-24 · 主路线切换为 Linux TV，先在 macOS Linux VM 验收
 
 - **决定**：主技术路线从 Android TV 改造切换为 **Linux TV 系统**；首版使用 Lima + Ubuntu 24.04 arm64 VM，复用 Kodi 作为 TV UI/媒体中心，mpv 仅作白名单兜底。「小飞」复用既有五工具 Gateway/Policy/Audit，并提供离线中文 Planner、CLI、MCP stdio 与轻量 Web Remote。Android Demo、ADB/Intent transport、AVD 脚本和测试作为归档第二后端保留。

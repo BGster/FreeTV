@@ -61,6 +61,16 @@ limactl shell --workdir /tmp "$VM_NAME" -- sudo -u freetv env \
   PYTHONPATH=/tmp/freetv FREETV_MEDIA_DIR=/var/lib/freetv/media \
   python3 /tmp/freetv/linux-vm/acceptance.py | tee "$EVIDENCE_DIR/guest-acceptance.json"
 
+DOCTOR_RC=0
+limactl shell --workdir /tmp "$VM_NAME" -- sudo -u freetv env HOME=/var/lib/freetv \
+  /opt/freetv/bin/freetv doctor --json >"$EVIDENCE_DIR/guest-doctor.json" 2>"$EVIDENCE_DIR/guest-doctor.stderr" || DOCTOR_RC=$?
+printf '%s\n' "$DOCTOR_RC" >"$EVIDENCE_DIR/guest-doctor-exit.txt"
+{
+  limactl shell --workdir /tmp "$VM_NAME" -- sudo -u freetv env HOME=/var/lib/freetv \
+    bash /tmp/freetv/scripts/install-fcitx5-voice-input.sh --check --home /var/lib/freetv 2>&1 || true
+  limactl shell --workdir /tmp "$VM_NAME" -- sh -c 'fcitx5 --version 2>&1 || true; ls -l /usr/lib/*/fcitx5/voice-input-addon.so 2>&1 || true; ls -l /usr/share/fcitx5/addon/voiceinput.conf 2>&1 || true' 2>&1 || true
+} >"$EVIDENCE_DIR/guest-fcitx5-check.txt"
+
 curl --fail --silent --show-error --max-time 10 \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":"host-ping","method":"JSONRPC.Ping"}' \
@@ -77,6 +87,11 @@ curl --fail --silent --show-error --max-time 10 \
   -H 'Content-Type: application/json' \
   -d '{"text":"现在播放状态","session_id":"host-acceptance"}' \
   http://127.0.0.1:8090/api/command | tee "$EVIDENCE_DIR/host-web-command.json"
+
+curl --fail --silent --show-error --max-time 10 \
+  -H 'Content-Type: application/json' \
+  -d '{"text":"小飞，播放流浪地球","session_id":"host-voice-text"}' \
+  http://127.0.0.1:8090/api/command | tee "$EVIDENCE_DIR/host-web-voice-text.json"
 
 curl --fail --silent --show-error --max-time 10 \
   http://127.0.0.1:8090/api/status >"$EVIDENCE_DIR/host-web-status.json"
@@ -112,6 +127,10 @@ jellyfin_play = json.loads(jellyfin_play_raw)
 voice_raw = (root / "host-web-voice.json").read_text()
 voice = json.loads(voice_raw)
 command = json.loads((root / "host-web-command.json").read_text())
+voice_text = json.loads((root / "host-web-voice-text.json").read_text())
+doctor = json.loads((root / "guest-doctor.json").read_text())
+doctor_checks = {check["name"]: check for check in doctor["checks"]}
+fcitx5_check = (root / "guest-fcitx5-check.txt").read_text()
 status = json.loads((root / "host-web-status.json").read_text())
 audit = json.loads((root / "host-web-audit.json").read_text())
 voice_wav = (root / "voice-input.wav").read_bytes()
@@ -133,6 +152,23 @@ assert voice["response"] == "已打开 Kodi", voice
 voice_notify = next((item for item in voice["results"] if item["tool"] == "ui.notify"), None)
 assert voice_notify and voice_notify["result"]["spoke"] is True, voice
 assert command["ok"], command
+assert voice_text["ok"], voice_text
+voice_play = next(
+    (
+        item["result"]["playback"]
+        for item in voice_text.get("results", [])
+        if item.get("ok") and isinstance(item.get("result"), dict) and item["result"].get("playback")
+    ),
+    None,
+)
+assert voice_play and voice_play["title"] == "流浪地球", voice_text
+assert doctor["ok"], doctor
+assert (root / "guest-doctor-exit.txt").read_text().strip() == "0"
+for name in ("kodi", "web", "jellyfin", "tts", "asr", "systemd"):
+    assert doctor_checks[name]["status"] == "ok", doctor_checks[name]
+assert doctor_checks["fcitx5"]["status"] in {"ok", "warn"}, doctor_checks["fcitx5"]
+assert "config_main=present" in fcitx5_check and "config_volcengine=present" in fcitx5_check, fcitx5_check
+assert "api_key" not in json.dumps(doctor), "api_key leaked into doctor report"
 assert status["ok"] and status["observation"]["page"]["state"] == "playing", status
 assert any(event["event"] == "tool.result" for event in audit["events"])
 assert any(
@@ -152,6 +188,10 @@ summary = {
     "host_web_voice_response": voice["response"],
     "host_web_voice_spoke": voice_notify["result"]["spoke"],
     "host_web_command": command["response"],
+    "host_web_voice_text": voice_play,
+    "guest_doctor_ok": doctor["ok"],
+    "guest_doctor_checks": {name: check["status"] for name, check in doctor_checks.items()},
+    "guest_fcitx5": doctor_checks["fcitx5"],
     "host_web_player": status["observation"]["page"],
     "audit_events_returned": len(audit["events"]),
 }
@@ -165,6 +205,7 @@ PY
   limactl shell --workdir /tmp "$VM_NAME" -- mpv --version
   limactl shell --workdir /tmp "$VM_NAME" -- ffmpeg -version
   limactl shell --workdir /tmp "$VM_NAME" -- espeak-ng --version
+  limactl shell --workdir /tmp "$VM_NAME" -- fcitx5 --version || true
 } >"$EVIDENCE_DIR/vm-versions.txt" 2>&1
 limactl shell --workdir /tmp "$VM_NAME" -- sudo journalctl \
   -u freetv-kodi.service -u freetv-web.service -n 160 --no-pager \
