@@ -203,3 +203,82 @@ class IptvSyncFlowTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IptvLatencyRankingTests(unittest.TestCase):
+    @staticmethod
+    def probe(url: str, timeout: float) -> ProbeResult:
+        elapsed = {"https://cdn.example/fast.m3u8": 120.0, "https://cdn.example/mid.m3u8": 900.0}
+        if "slow" in url:
+            return ProbeResult(url, True, 200, ("video", "audio"), "", elapsed_ms=6000.0)
+        if "dead" in url:
+            return ProbeResult(url, False, 403, (), "HTTP 403", elapsed_ms=50.0)
+        return ProbeResult(url, True, 200, ("video", "audio"), "", elapsed_ms=elapsed[url])
+
+    def source_text(self) -> str:
+        return playlist(
+            ("慢速频道", "https://cdn.example/slow.m3u8"),
+            ("死链频道", "https://cdn.example/dead.m3u8"),
+            ("快速频道", "https://cdn.example/fast.m3u8"),
+            ("中速频道", "https://cdn.example/mid.m3u8"),
+        )
+
+    def test_sync_sorts_by_probe_latency_and_filters_slow_sources(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="freetv-iptv-latency-") as temporary:
+            output = Path(temporary) / "live.m3u"
+            result = sync_iptv(
+                output, source_urls=["https://iptv-org.github.io/iptv/languages/zho.m3u"],
+                max_channels=2, timeout=1, workers=2, batch_size=4, max_probe_ms=4000.0,
+                fetch_fn=lambda url, timeout: self.source_text(),
+                probe_fn=self.probe,
+            )
+            self.assertTrue(result["ok"], result)
+            self.assertEqual([item["title"] for item in result["channels"]], ["快速频道", "中速频道"])
+            self.assertEqual(result["channels"][0]["probe_ms"], 120)
+            self.assertEqual(result["channels"][0]["latency_ms"], 120)
+            content = output.read_text(encoding="utf-8")
+            fast_index = content.index("快速频道")
+            mid_index = content.index("中速频道")
+            self.assertLess(fast_index, mid_index, "playlist must be sorted fastest first")
+            self.assertIn('probe-ms="120"', content)
+            self.assertNotIn("慢速频道", content)
+
+    def test_slow_sources_are_backfill_when_fast_channels_are_scarce(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="freetv-iptv-backfill-") as temporary:
+            output = Path(temporary) / "live.m3u"
+
+            def slow_probe(url: str, timeout: float) -> ProbeResult:
+                elapsed = {"https://cdn.example/slow.m3u8": 8000.0, "https://cdn.example/mid.m3u8": 6000.0}
+                return ProbeResult(url, True, 200, ("video",), "", elapsed_ms=elapsed[url])
+
+            result = sync_iptv(
+                output, source_urls=["https://iptv-org.github.io/iptv/languages/zho.m3u"],
+                max_channels=2, timeout=1, workers=2, batch_size=4, max_probe_ms=4000.0,
+                fetch_fn=lambda url, timeout: self.source_text(),
+                probe_fn=slow_probe,
+            )
+            self.assertTrue(result["ok"], result)
+            self.assertEqual([item["title"] for item in result["channels"]], ["中速频道", "慢速频道"])
+
+    def test_probe_ms_env_override_marks_default_threshold(self) -> None:
+        with mock.patch.dict(os.environ, {iptv_sync.MAX_PROBE_MS_ENV: "500"}):
+            self.assertEqual(iptv_sync.max_probe_ms_from_env(), 500.0)
+        with mock.patch.dict(os.environ, {iptv_sync.MAX_PROBE_MS_ENV: "bogus"}):
+            self.assertEqual(iptv_sync.max_probe_ms_from_env(), iptv_sync.DEFAULT_MAX_PROBE_MS)
+
+    def test_probe_channel_measures_elapsed_ms(self) -> None:
+        result = probe_channel(
+            "https://cdn.example/news.m3u8", 2,
+            http_probe=lambda url, timeout: (200, "application/vnd.apple.mpegurl", ""),
+            ffprobe=lambda url, timeout: (("video", "audio"), ""),
+        )
+        self.assertTrue(result.ok)
+        self.assertGreaterEqual(result.elapsed_ms, 0.0)
+
+    def test_write_playlist_omits_probe_ms_when_unknown(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="freetv-iptv-noprobe-") as temporary:
+            path = Path(temporary) / "live.m3u"
+            write_playlist_atomic(path, [
+                IptvChannel(title="CCTV-1", tvg_name="CCTV-1", group="央视", url="https://cdn.example/1.m3u8"),
+            ])
+            self.assertNotIn("probe-ms", path.read_text(encoding="utf-8"))

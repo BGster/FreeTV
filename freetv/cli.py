@@ -117,6 +117,8 @@ def _parser() -> argparse.ArgumentParser:
     iptv.add_argument("--timeout", type=float, default=6.0, help="per-channel HTTP/ffprobe timeout in seconds")
     iptv.add_argument("--workers", type=int, default=12, help="concurrent probe workers")
     iptv.add_argument("--probe-limit", type=int, default=120, help="maximum candidate channels to probe")
+    iptv.add_argument("--max-probe-ms", type=float, default=None,
+                      help="slow-source threshold in ms (default: FREETV_IPTV_MAX_PROBE_MS or 4000)")
     return parser
 
 
@@ -222,6 +224,7 @@ def main(argv: list[str] | None = None) -> int:
                 output, source_urls=options.source_url or None,
                 max_channels=options.max_channels, timeout=options.timeout,
                 workers=options.workers, probe_limit=options.probe_limit,
+                max_probe_ms=options.max_probe_ms,
             )
         except ValueError as error:
             result = {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": str(error)}}

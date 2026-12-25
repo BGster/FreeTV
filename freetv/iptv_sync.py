@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterable, Sequence
@@ -24,6 +25,8 @@ DEFAULT_SOURCE_URLS = (
 )
 DEFAULT_OUTPUT = Path("/var/lib/freetv/iptv/live.m3u")
 SOURCE_URL_ENV = "FREETV_IPTV_SOURCE_URLS"
+MAX_PROBE_MS_ENV = "FREETV_IPTV_MAX_PROBE_MS"
+DEFAULT_MAX_PROBE_MS = 4000.0
 USER_AGENT = "FreeTV/1.0 (+https://github.com/freetv)"
 _MAX_PLAYLIST_BYTES = 8_000_000
 
@@ -53,6 +56,7 @@ class IptvChannel:
     url: str
     source: str = ""
     score: int = 0
+    probe_ms: int = 0
 
 
 @dataclass(frozen=True)
@@ -62,6 +66,7 @@ class ProbeResult:
     http_status: int = 0
     media_types: tuple[str, ...] = ()
     error: str = ""
+    elapsed_ms: float = 0.0
 
 
 def stream_type(url: str) -> str:
@@ -135,6 +140,15 @@ def default_ffprobe(url: str, timeout: float) -> tuple[tuple[str, ...], str]:
     return types, ""
 
 
+def max_probe_ms_from_env(default: float = DEFAULT_MAX_PROBE_MS) -> float:
+    raw = os.environ.get(MAX_PROBE_MS_ENV, "")
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
 def probe_channel(
     url: str,
     timeout: float = 6.0,
@@ -142,15 +156,20 @@ def probe_channel(
     http_probe: Callable[[str, float], tuple[int, str, str]] = default_http_probe,
     ffprobe: Callable[[str, float], tuple[tuple[str, ...], str]] = default_ffprobe,
 ) -> ProbeResult:
+    started = time.monotonic()
     status, content_type, error = http_probe(url, timeout)
     if status not in {200, 201, 206}:
-        return ProbeResult(url, False, status, (), error or f"HTTP {status}")
+        return ProbeResult(url, False, status, (), error or f"HTTP {status}",
+                           elapsed_ms=(time.monotonic() - started) * 1000)
     if content_type.lower().startswith("text/html"):
-        return ProbeResult(url, False, status, (), "playlist URL returned HTML")
+        return ProbeResult(url, False, status, (), "playlist URL returned HTML",
+                           elapsed_ms=(time.monotonic() - started) * 1000)
     media_types, error = ffprobe(url, timeout)
+    elapsed_ms = (time.monotonic() - started) * 1000
     if not media_types or not ({"video", "audio"} & set(media_types)):
-        return ProbeResult(url, False, status, media_types, error or "no playable streams")
-    return ProbeResult(url, True, status, media_types, "")
+        return ProbeResult(url, False, status, media_types, error or "no playable streams",
+                           elapsed_ms=elapsed_ms)
+    return ProbeResult(url, True, status, media_types, "", elapsed_ms=elapsed_ms)
 
 
 def fetch_playlist(url: str, timeout: float, *, opener: Callable[[urllib.request.Request, float], Any] | None = None) -> str:
@@ -262,9 +281,11 @@ def write_playlist_atomic(path: Path, channels: Sequence[IptvChannel]) -> None:
             handle.write("#EXTM3U\n")
             for channel in channels:
                 group = _escape_attr(channel.group)
+                latency = f' probe-ms="{int(channel.probe_ms)}"' if channel.probe_ms > 0 else ""
                 handle.write(
                     f'#EXTINF:-1 tvg-name="{_escape_attr(channel.tvg_name)}"'
                     + (f' group-title="{group}"' if group else "")
+                    + latency
                     + f",{_escape_title(channel.title)}\n{channel.url}\n"
                 )
             handle.flush()
@@ -300,10 +321,16 @@ def sync_iptv(
     workers: int = 12,
     probe_limit: int = 120,
     batch_size: int = 24,
+    max_probe_ms: float | None = None,
     fetch_fn: Callable[[str, float], str] | None = None,
     probe_fn: Callable[[str, float], ProbeResult] | None = None,
 ) -> dict[str, Any]:
-    """Fetch public playlists, keep only live channels and atomically write M3U."""
+    """Fetch public playlists, keep only live channels and atomically write M3U.
+
+    Channels are sorted by measured probe latency (fastest first); sources slower
+    than ``max_probe_ms`` (default ``FREETV_IPTV_MAX_PROBE_MS`` or 4000) are only
+    used as backfill when not enough fast channels were found.
+    """
     if max_channels < 1 or max_channels > 100:
         raise ValueError("max_channels must be between 1 and 100")
     if timeout <= 0:
@@ -336,7 +363,9 @@ def sync_iptv(
         return {**base, "ok": False, "count": 0, "channels": [], "probed": 0, "failed": 0,
                 "error": {"code": "NO_CHANNELS", "message": "播放列表中未找到可探测的网络频道；请配置自定义 M3U"}}
 
-    selected: list[tuple[IptvChannel, ProbeResult]] = []
+    threshold = max_probe_ms if max_probe_ms is not None else max_probe_ms_from_env()
+    fast: list[tuple[IptvChannel, ProbeResult]] = []
+    slow: list[tuple[IptvChannel, ProbeResult]] = []
     probed = 0
     failed = 0
     for start in range(0, min(len(candidates), probe_limit), max(1, batch_size)):
@@ -347,32 +376,48 @@ def sync_iptv(
         for channel, result in results:
             probed += 1
             if result.ok:
-                selected.append((channel, result))
+                bucket = fast if result.elapsed_ms <= threshold else slow
+                bucket.append((channel, result))
             else:
                 failed += 1
-            if len(selected) >= max_channels:
+            if len(fast) >= max_channels:
                 break
-        if len(selected) >= max_channels or start + max(1, batch_size) >= probe_limit:
+        if len(fast) >= max_channels or start + max(1, batch_size) >= probe_limit:
             break
+
+    fast.sort(key=lambda pair: (pair[1].elapsed_ms, pair[0].title.casefold()))
+    selected = fast[:max_channels]
+    if len(selected) < max_channels:
+        slow.sort(key=lambda pair: (pair[1].elapsed_ms, pair[0].title.casefold()))
+        selected.extend(slow[:max_channels - len(selected)])
 
     if not selected:
         return {**base, "ok": False, "count": 0, "channels": [], "probed": probed, "failed": failed,
                 "error": {"code": "NO_PLAYABLE_CHANNELS", "message": "当前网络未探测到可播放的 IPTV 频道；请运行 freetv iptv-sync 或配置自定义 M3U"}}
 
-    chosen = [channel for channel, _ in selected]
+    chosen = [
+        IptvChannel(
+            title=channel.title, tvg_name=channel.tvg_name, group=channel.group,
+            url=channel.url, source=channel.source, score=channel.score,
+            probe_ms=round(result.elapsed_ms),
+        )
+        for channel, result in selected
+    ]
     try:
         write_playlist_atomic(output, chosen)
     except OSError as error:
         return {**base, "ok": False, "count": 0, "channels": [], "probed": probed, "failed": failed,
                 "error": {"code": "WRITE_FAILED", "message": f"无法写入 IPTV 播放列表：{error}"}}
 
-    reported = []
-    for channel, result in selected:
-        reported.append({
+    reported = [
+        {
             "title": channel.title, "name": channel.title, "tvg_name": channel.tvg_name,
             "group": channel.group or "未分组", "url": channel.url, "stream": stream_type(channel.url),
             "source": channel.source, "media_types": list(result.media_types),
-        })
+            "probe_ms": channel.probe_ms, "latency_ms": channel.probe_ms,
+        }
+        for channel, (_, result) in zip(chosen, selected, strict=True)
+    ]
     return {
         **base, "ok": True, "count": len(chosen), "channels": reported,
         "probed": probed, "failed": failed,
