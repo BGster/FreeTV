@@ -7,9 +7,11 @@
 | 组件 | 选择 | 用途 |
 | --- | --- | --- |
 | VM | Lima `freetv-linux`，Ubuntu 24.04 LTS arm64（`release-20261213`，镜像 SHA-256 固定；中大镜像下载），`vmType: vz`，4 CPU / 4 GiB / 20 GiB | 可重复创建的真实 Linux 环境 |
-| TV UI / 播放 | Kodi apt 包，Xvfb + Mesa 软件 GL | TV UI、本地媒体、音量、通知和状态 |
+| TV UI / 播放 | Kodi apt 包，Xvfb `:99` + 固定 Xauthority + Mesa 软件 GL | TV UI、本地媒体、音量、通知和状态 |
+| 实时画面 | `x11vnc` 附加 Xvfb `:99` + `websockify` 提供 noVNC | 宿主机浏览器实时查看/操作真实 TV 画面，替代黑盒 Xvfb |
+| 直播源 | `freetv/iptv_sync.py`（`freetv iptv-sync`） | 从 iptv-org 拉取免费公开 M3U，并发探活后原子写入 `/var/lib/freetv/iptv/live.m3u` |
 | 兜底播放器 | mpv apt 包 | 白名单 `app.launch` 启动；首版主链路仍用 Kodi |
-| 媒体 | ffmpeg 生成的真实 MP4 + 可配置本地媒体库 + IPTV M3U + 可选 Jellyfin 薄适配 | 离线、可重复、无版权素材依赖；支持接入真实媒体目录、频道列表和局域网媒体服务器 |
+| 媒体 | ffmpeg 生成的真实 MP4 + 可配置本地媒体库 + 真实网络 IPTV 直播源 + 可选 Jellyfin 薄适配 | 本地演示媒体可离线复用；直播台来自 iptv-org 真实可播流，不再用本地假 mp4 冒充频道 |
 | 离线语音 | WAV 校验 + 可插拔 ASR 命令 + 本地 TTS（`espeak-ng` 或命令式 Piper 等） | 按键说话（按需上传/读取 WAV），无常驻麦克风/KWS 守护进程 |
 | Fcitx5 语音输入 | `fcitx5` + `fcitx5-voice-input`（火山引擎豆包流式 ASR） | 桌面/Web 场景语音直接上屏；Web Remote 增加语音文本直输区。不部署本地 ASR 模型；上游暂无 arm64 预编译包时按脚本指引源码编译 |
 | 健康诊断 | `freetv doctor [--json]` | 只读检查 Kodi、Web Remote、Jellyfin、TTS、ASR、Fcitx5、systemd；关键项失败非零退出 |
@@ -17,17 +19,20 @@
 
 ```mermaid
 flowchart TD
-    H[macOS 宿主机浏览器 / curl] -->|127.0.0.1:8090| W[VM Web Remote]
+    H[macOS 宿主机浏览器 / curl] -->|127.0.0.1:8090| W[FreeTV TV 一体化控制台]
+    H -->|127.0.0.1:6080 noVNC| N[x11vnc :5900 + websockify]
+    N -->|Xvfb :99| K
     H -.->|127.0.0.1:8080| J[Kodi JSON-RPC]
     C[CLI / MCP stdio / freetv voice --wav] --> G[FreeTV Gateway]
-    W --> S[Linux Session + scripted Planner]
+    W -->|/api/remote /api/iptv/sync /api/library| S[Linux Session + scripted Planner]
     V[WAV 上传 / 本地 WAV] --> ASR[离线 ASR 命令] --> S
     S --> G
     G --> P[Policy R0-R4 + Audit]
     P --> T[Linux DeviceTransport]
     T --> J
     J --> K[Kodi on Xvfb / 软件 GL]
-    T --> M[本地媒体库 / IPTV M3U]
+    T --> M[本地媒体库 / 真实 IPTV live.m3u]
+    I[iptv-org 公共 M3U + 并发探活] --> M
     T -.->|可选| JF[Jellyfin REST + 直链 stream]
     T --> TTS[espeak-ng / 本地 TTS] --> A[aplay 非阻塞播放]
     V2[Fcitx5 语音输入上屏 / 网页文本框] -->|POST /api/command| W
@@ -47,11 +52,12 @@ Kodi 通过 systemd 服务 `freetv-kodi.service` 运行，独立用户为 `freet
 
 1. 创建或启动 `freetv-linux`，并把当前仓库绝对路径注入挂载配置；
 2. 把仓库以 `/tmp/freetv` 挂入 VM，校验挂载后运行 `linux-vm/provision.sh`；
-3. 安装 Kodi、mpv、Xvfb、ffmpeg、`espeak-ng` 与 Python，创建独立用户、配置和演示媒体；
-4. 写入 Kodi Web/JSON-RPC 与 ALSA 配置，启动 `freetv-kodi.service`；
+3. 安装 Kodi、mpv、Xvfb、ffmpeg、`espeak-ng`、`x11vnc`、`novnc`、`websockify` 与 Python，创建独立用户、固定 Xauthority（`/var/lib/freetv/state/Xauthority`）、配置和演示媒体；
+4. 写入 Kodi Web/JSON-RPC 与 ALSA 配置，启动 `freetv-kodi.service`（固定 `DISPLAY=:99`）；
 5. 写入 `/etc/freetv/freetv.env`（仅首次，生成合成 Jellyfin API key；权限 0640 `root:freetv`）并安装 `/opt/freetv/bin/freetv`、`freetv-web.service`；
 6. 安装 `fcitx5` 基础包并运行 `scripts/install-fcitx5-voice-input.sh --install`（幂等：检测/安装 `fcitx5-voice-input`、写入 `~/.config/fcitx5/conf/voiceinput*.conf` 骨架；arm64 无预编译包时打印手动编译步骤并跳过，不中断 provision）；
-7. 重启服务，检查转发端口并执行真实 guest/host 验收。
+7. 安装 `freetv-vnc.service`（`After=freetv-kodi.service`，启动 x11vnc + websockify），provision 末尾执行一次真实 `freetv iptv-sync --max-channels 15 --timeout 6` 写入真实频道；
+8. 重启服务，检查 6080 端口转发并执行真实 guest/host 验收。
 
 资源为 4 CPU、4 GiB 内存、20 GiB 磁盘。镜像已配置 `/tmp/freetv` writable mount；provision 也显式验证此挂载，失败就停止。
 
@@ -75,15 +81,22 @@ limactl shell --workdir /tmp freetv-linux -- systemctl status freetv-kodi --no-p
 | --- | --- | --- |
 | `http://127.0.0.1:8080/jsonrpc` | Kodi JSON-RPC | HTTP POST，首版无认证，只转发到宿主机 loopback |
 | `http://127.0.0.1:8080/` | Kodi Web UI（镜像提供 Chorus2 时） | 与 JSON-RPC 共用 Kodi Web 服务；不额外开放 8081 |
-| `http://127.0.0.1:8090/` | FreeTV Web Remote | 中文命令、语音 WAV、语音文本直输（Fcitx5 上屏文本）、候选、音量、状态与最近审计 |
+| `http://127.0.0.1:8090/` | FreeTV TV 一体化控制台 | 主屏内嵌 noVNC 实时画面、实体感遥控器、真实 IPTV 频道列表、AI 助手（文字/Fcitx5 语音直输/WAV 兜底） |
+| `http://127.0.0.1:6080/vnc.html` | noVNC（x11vnc + websockify） | 宿主机浏览器实时查看 Kodi Xvfb `:99` 画面；支持 `autoconnect=true&resize=scale` 嵌入与全屏/新窗口打开 |
 
-停止脚本同时停止宿主端口转发；不会删除 VM。再次启动使用上面的 start 命令。不要把这两个无认证服务直接暴露到 LAN/公网。
+停止脚本同时停止宿主端口转发；不会删除 VM。再次启动使用上面的 start 命令。如果 `freetv-linux` 已存在但缺少 `6080 -> 6080` 转发，`scripts/linux-vm-start.sh` 会自动检查并通过 `limactl edit` 补齐。不要把这三个无认证服务直接暴露到 LAN/公网。
 
 ## 4. 使用「小飞」
 
 ### Web Remote
 
-宿主机浏览器打开 <http://127.0.0.1:8090>。页面无外部 JS/CSS 资源，可用于手机尺寸浏览器；默认只绑定宿主机 loopback，因此其他设备需自行建立受控 SSH 隧道。页面会读取 `/api/library` 展示本地媒体、IPTV 频道和 Jellyfin 媒体，点击即可一键播放；多候选时可在输入框发送序号（如 `第二个`）。页面底部提供离线语音区：可选择 WAV 文件发送，或按住按钮录音后松开（把录音编码为 WAV 上传到 `POST /api/voice`）。
+宿主机浏览器打开 <http://127.0.0.1:8090>。页面是一体化 TV 控制台：左侧/上方 16:9 主屏通过 iframe 内嵌 `http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale&view_only=false` 实时显示 Kodi 画面，提供全屏与新窗口打开按钮及连接状态提示；右侧/下方依次为：
+
+1. **实体感 TV 遥控器**：方向盘（上/下/左/右/OK）、返回、主页、信息、播放/暂停、停止、音量 -/+/静音、上一台/下一台；支持键盘方向键、Enter、Esc、Backspace 等快捷键。
+2. **真实 IPTV 频道列表**：只展示探活通过的真实网络频道（含频道名、分组、stream 类型），点击即通过 Gateway 换台；「刷新直播源」按钮调用 `POST /api/iptv/sync` 重新拉流并探活。
+3. **AI 助手（小飞）**：中文文字指令、Fcitx5 语音文本直输与 WAV 语音兜底发送后，可在主屏实时看到 Kodi 响应与通知；同时保留本地媒体/Jellyfin 列表一键播放与多轮候选（发送 `第二个`）。
+
+页面无外部 JS/CSS 资源（noVNC 静态资源由 VM 本地 6080 提供），默认只绑定宿主机 loopback，因此其他设备需自行建立受控 SSH 隧道。
 
 页面还提供「语音文本直输（Fcitx5）」区：在桌面环境用 Fcitx5 + `fcitx5-voice-input` 把豆包语音识别文本上屏到文本框（或直接键入），按 Enter 发送到 `/api/command`；勾选「自动发送」或访问 `/?autosend=1` 后，停止输入约 0.8 秒自动提交。默认关闭自动发送，避免误触发。
 
@@ -127,12 +140,20 @@ limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/free
 
 进程使用逐行 JSON-RPC 2.0，支持 `initialize`、`tools/list`、`tools/call`。五个工具名和 JSON Schema 来自 `manifest.linux.json`。MCP 只是另一个本地入口，不绕过 Policy/R2/Audit。
 
-### 本地媒体库与 IPTV M3U
+### 本地媒体库与真实网络 IPTV
 
 - **本地媒体库**：默认扫描 `/var/lib/freetv/media`；额外目录可用 `--media-dirs` 或 `FREETV_MEDIA_DIRS`（路径分隔符 `:`，支持嵌套子目录）追加，也可用 `FREETV_MEDIA_DIR` / `--media-dir` 覆盖默认根目录。支持 `.mp4/.mkv/.avi/.webm/.m4v/.mov/.mp3/.flac/.m4a`；不跟随符号链接，不接受调用方传入任意路径。provision 生成 `流浪地球.mp4`、`流浪地球-预告.mp4` 和 `星际穿越.mp4` 作为离线验收素材。
-- **IPTV M3U/M3U8**：默认读取 `/var/lib/freetv/iptv/*.m3u`（provision 安装 `linux-vm/freetv-sample.m3u` 为 `sample.m3u`，指向 VM 内本地演示文件以保证离线验收不依赖公网）。也可通过 `--iptv-playlist` 或 `FREETV_IPTV_PLAYLIST` 指定一个或多个 M3U 文件（路径分隔符 `:`）。解析 `#EXTINF` 的标题、`tvg-name`、`group-title` 以及相对/绝对流地址。
+- **IPTV M3U/M3U8**：默认读取 `/var/lib/freetv/iptv/*.m3u`，provision 通过 `freetv iptv-sync --max-channels 15 --timeout 6` 生成 `/var/lib/freetv/iptv/live.m3u`。也可通过 `--iptv-playlist` 或 `FREETV_IPTV_PLAYLIST` 指定一个或多个 M3U 文件（路径分隔符 `:`）。解析 `#EXTINF` 的标题、`tvg-name`、`group-title` 以及相对/绝对流地址。**仓库不再安装用本地假 mp4 充当 CCTV 频道的 sample M3U**；无任何可用频道时 Web/CLI 会明确提示运行 `freetv iptv-sync` 或配置自定义 M3U。
+- **真实直播源同步与探活**：`freetv iptv-sync`（封装脚本 `scripts/sync-iptv.sh`）默认并发拉取 `https://iptv-org.github.io/iptv/languages/zho.m3u`、`countries/cn.m3u`、`index.m3u`，可通过 `--source-url` 或 `FREETV_IPTV_SOURCE_URLS` 自定义；对候选 URL 做 HTTP 200 + 短超时 `ffprobe` 流探测，过滤死链、403、HTML 与地理封锁源，按中文/新闻/纪录片/国际台等优先级排序，取前 N 个（默认 10~20，provision 用 15）并原子写入 `/var/lib/freetv/iptv/live.m3u`。源全部失败或无可播频道时返回结构化错误且保留既有 live.m3u 不破坏当前库。VM 内示例：
+
+```bash
+limactl shell --workdir /tmp freetv-linux -- sudo -u freetv /opt/freetv/bin/freetv iptv-sync --max-channels 15 --timeout 6
+# 或宿主机挂载脚本
+FREETV_VM_NAME=freetv-linux ./scripts/sync-iptv.sh --max-channels 15 --timeout 6
+```
+
 - **搜索与多轮选择**：`media.search_play` 支持 `provider=auto|local|iptv|jellyfin`。精确或唯一匹配直接 `Player.Open`；模糊匹配返回结构化候选列表，下一轮发送 `第二个` / `选择 2` 触发 `selection_index=2`；`打开科幻片` 等中文命令会进入同一搜索链。
-- **接入公网 IPTV**：可下载 [iptv-org](https://github.com/iptv-org/iptv) 的 M3U 到 VM 或挂载路径，然后设置 `FREETV_IPTV_PLAYLIST=/path/to/playlist.m3u` 或 `--iptv-playlist`。公网频道可用性取决于上游与 VM 网络，离线验收仍使用随仓库提供的 sample M3U。
+- **Web API**：`POST /api/remote` 接收 `{"action": "up|down|left|right|select|back|home|info|context_menu|play_pause|stop|volume_up|volume_down|mute|seek_forward|seek_backward|previous_channel|next_channel", "session_id": "..."}`，低延迟映射到 Kodi `Input.*` / `Player.Stop` / `Application.SetMute` / `Player.Seek` 等 JSON-RPC。`GET /api/library` 返回 `channels`（含 `name`、`group`、`stream` 类型）与 `media`（本地媒体）；`POST /api/iptv/sync` 在界面一键刷新真实直播源并返回频道数。所有动作仍经审计，不接受任意 Kodi 方法。
 
 ### Jellyfin 薄适配（可选）
 
@@ -218,9 +239,9 @@ python3 -m unittest discover -s tests -t . -v
 ```bash
 bash -n scripts/linux-vm-start.sh scripts/linux-vm-stop.sh \
   scripts/linux-vm-status.sh scripts/linux-vm-acceptance.sh linux-vm/provision.sh \
-  scripts/install-fcitx5-voice-input.sh
+  linux-vm/freetv-vnc.sh scripts/sync-iptv.sh scripts/install-fcitx5-voice-input.sh
 python3 -m py_compile freetv/*.py linux-vm/acceptance.py tests/*.py
-limactl validate linux-vm/freetv.yaml
+limactl validate linux-vm/freetv.lima.yaml
 ```
 
 真实 VM 验收：
@@ -230,7 +251,7 @@ FREETV_EVIDENCE_DIR=/private/var/folders/0j/f3m673v518s6c7_sgrfwftd40000gn/T/ope
   ./scripts/linux-vm-acceptance.sh
 ```
 
-验收链覆盖：Kodi Ping/版本 → 中文启动和本地媒体播放并验证播放位置前进 → 模糊候选与 `第二个` 多轮选择 → IPTV sample M3U 频道真实 `Player.Open` 与播放位置前进 → 音量 37 真实回读 → 高音量 R2 无确认拒绝 → Input 暂停/继续及 speed 0/1 → Kodi 通知 → 状态读取 → 真实 MCP stdio → 真实 `espeak-ng` 离线 TTS（非空 WAV、`spoke=true`、`feedback.tts` 审计）→ 真实 `freetv voice --wav`（WAV 校验、命令式 ASR、`source=voice`、会话内 TTS）→ 本机 fake Jellyfin HTTP 服务器（真实 Kodi 播放 Jellyfin stream URL 且播放位置前进、`/api/library` 展示、未启动时降级为空、API key 不入审计/响应）→ Web Remote `/api/voice` 原始 WAV 上传与 `/api/tool` Jellyfin 一键播放 → guest `freetv doctor --json`（断言各检查项与无 key 泄露）、`scripts/install-fcitx5-voice-input.sh --check` 与 Fcitx5 检测（证据 `guest-doctor.json`、`guest-fcitx5-check.txt`）→ 宿主机 8080/8090 调用（含 `/api/library`、语音上传、`POST /api/command` 语音文本直输 `小飞，播放流浪地球`，证据 `host-web-voice-text.json`）。结果写入 `acceptance.json`，原始日志、服务状态、版本、语音输入 WAV 和宿主机响应保存到证据目录。
+验收链覆盖：宿主 `curl http://127.0.0.1:6080/vnc.html` 200 与 guest `freetv-kodi/freetv-vnc/freetv-web` 均 `active` → Kodi Ping/版本 → 中文启动和本地媒体播放并验证播放位置前进 → 模糊候选与 `第二个` 多轮选择 → `/var/lib/freetv/iptv/live.m3u` 存在且从 `/api/library` 取真实探活频道并通过 `media.search_play` 真实 `Player.Open`（播放位置前进）→ `/api/remote` 发送 `Home`/`Right`/`Select` 返回 `OK`（静音切换回读）→ 音量 37 真实回读 → 高音量 R2 无确认拒绝 → Input 暂停/继续及 speed 0/1 → Kodi 通知 → 状态读取 → 真实 MCP stdio → 真实 `espeak-ng` 离线 TTS（非空 WAV、`spoke=true`、`feedback.tts` 审计）→ 真实 `freetv voice --wav`（WAV 校验、命令式 ASR、`source=voice`、会话内 TTS）→ 本机 fake Jellyfin HTTP 服务器（真实 Kodi 播放 Jellyfin stream URL 且播放位置前进、`/api/library` 展示、未启动时降级为空、API key 不入审计/响应）→ Web Remote `/api/voice` 原始 WAV 上传与 `/api/tool` Jellyfin 一键播放 → guest `freetv doctor --json`（断言各检查项与无 key 泄露）、`scripts/install-fcitx5-voice-input.sh --check` 与 Fcitx5 检测 → 宿主机 8080/8090 调用（含 `/api/library` 真实频道、`POST /api/remote`、`POST /api/command` 语音文本直输）→ 从 Xvfb `:99` 用 `ffmpeg -f x11grab` 抓一帧 PNG（证据 `tv-screen.png`）。结果写入 `acceptance.json`，原始日志、服务状态、版本、语音输入 WAV、截图和宿主机响应保存到证据目录。
 
 查看运行数据：
 
@@ -243,6 +264,8 @@ limactl shell --workdir /tmp freetv-linux -- journalctl -u freetv-kodi -n 100 --
 ## 6. 常见问题
 
 - **首次启动停在镜像下载**：检查 `curl -IL https://mirror.sysu.edu.cn/ubuntu-cloud-images/releases/24.04/release-20261213/ubuntu-24.04-server-cloudimg-arm64.img`；配置固定了 SHA-256，下载完成前不要宣称 VM 已 provision。
+- **8090 页面看不到 TV 画面 / 6080 不通**：确认 `linux-vm/freetv.lima.yaml` 含 `6080 -> 6080` 转发并重新运行 `./scripts/linux-vm-start.sh`（会编辑已有 VM 配置）；VM 内检查 `systemctl status freetv-kodi freetv-vnc`，以及 `x11vnc` 是否附加 `:99`、Xauthority 固定为 `/var/lib/freetv/state/Xauthority`。手工验证：`curl -fsS http://127.0.0.1:6080/vnc.html`。
+- **IPTV 频道列表为空**：说明当前网络未探活出可播流。运行 `freetv iptv-sync --max-channels 15 --timeout 6`（或 `./scripts/sync-iptv.sh`）并查看来源与探活失败统计；若离线，可设置 `FREETV_IPTV_PLAYLIST=/path/to/custom.m3u`。不再回退本地假 mp4 频道。
 - **Kodi 未就绪**：查看 `freetv-kodi.service`、journal 和 `/var/lib/freetv/.kodi/temp/kodi.log`；首版在无音频设备 VM 中通过 `KODI_AE_SINK=ALSA` 和 null ALSA 配置运行，确认 Xvfb、软件 GL 与 8080 服务均启动。
 - **Web 可连但命令失败**：8090 可用不代表 Kodi 已就绪；调用 `screen.observe` 和 Kodi `JSONRPC.Ping` 分别定位。
 - **R2 超时/拒绝**：这是预期 fail-closed 行为，超时或拒绝不会触碰 Kodi。
@@ -255,4 +278,4 @@ limactl shell --workdir /tmp freetv-linux -- journalctl -u freetv-kodi -n 100 --
 
 ## 7. 已知限制与下一步
 
-当前已支持本地媒体库（多目录递归）、IPTV M3U/M3U8、Jellyfin 薄适配、多轮候选选择、可选 Orca Planner、按需 WAV 离线语音（命令式 ASR + espeak-ng/命令式 TTS）、Fcitx5 豆包语音输入（桌面/Web 文本直输）与 `freetv doctor` 健康诊断。语音没有常驻 KWS/唤醒词监听，不再自部署本地 ASR 模型权重；WAV command ASR 仍是离线占位/兜底链路；Fcitx5 链路依赖用户火山引擎账号额度与公网，上游暂无 arm64 预编译包（VM 需源码编译插件），headless VM 无麦克风桌面会话无法验证真实语音上屏；Jellyfin 仅覆盖搜索、列表和直链播放，不含账号登录、收藏、转码控制与远端字幕；仍没有在线影视搜索、账号体系、GPU 硬解或真实硬件适配；公网 IPTV 播放依赖上游流和 VM 网络。建议下一步在有音频/显示的真实 Linux 硬件上验证 Fcitx5 语音上屏与显示、硬解、音频、遥控，并继续按需打磨 Web/TV 交互。
+当前已支持 noVNC 实时 TV 画面、一体化 Web 控制台（实体感遥控器 + 真实 IPTV 频道列表 + AI 助手）、本地媒体库（多目录递归）、真实网络 IPTV 同步/探活、Jellyfin 薄适配、多轮候选选择、可选 Orca Planner、按需 WAV 离线语音（命令式 ASR + espeak-ng/命令式 TTS）、Fcitx5 豆包语音输入（桌面/Web 文本直输）与 `freetv doctor` 健康诊断。公网 IPTV 可用性依赖 iptv-org 上游与 VM 网络，部分源存在地理封锁、限时或临时失效，刷新会重新探活；noVNC 为无认证 loopback 服务，不要暴露到 LAN/公网。语音没有常驻 KWS/唤醒词监听，WAV command ASR 仍是离线占位/兜底链路；Fcitx5 链路依赖用户火山引擎账号额度与公网，上游暂无 arm64 预编译包（VM 需源码编译插件），headless VM 无麦克风桌面会话无法验证真实语音上屏；Jellyfin 仅覆盖搜索、列表和直链播放；仍没有在线影视搜索、账号体系、GPU 硬解或真实硬件适配。建议下一步在真实 Linux TV 硬件上验证硬解、音频输出、物理遥控器与长时间直播稳定性。
