@@ -4,6 +4,7 @@
 
 | feature | 标题 | 状态 | 最近更新 |
 | --- | --- | --- | --- |
+| [`linux-real-tv-experience`](linux-real-tv-experience.md) | Linux VM 升级为真实可看、可播、可控的 TV 基础体验（noVNC + 真实 IPTV 同步 + 遥控控制台） | 完成（host 122 测试通过；真实 Lima/Kodi 验收通过；待协调人集成） | 2026-12-25 |
 | [`fcitx5-doubao-voice`](fcitx5-doubao-voice.md) | Linux VM 接入 Fcitx5 豆包语音输入方案 + 实机可用体验打磨 | 完成（host 102 测试通过；Lima VM 验收通过；fcitx5 插件因上游无 arm64 包按指引跳过；待协调人集成） | 2026-12-25 |
 | [`linux-jellyfin-and-voice`](linux-jellyfin-and-voice.md) | Linux VM 接入 Jellyfin 薄适配器 + 离线中文语音（固定 WAV ASR / TTS） | 完成（真实 Lima/Kodi 验收通过；host 93 测试通过；待协调人集成） | 2026-12-25 |
 | [`linux-media-and-orca`](linux-media-and-orca.md) | Linux VM 真实媒体源（本地库 + IPTV M3U）与 Orca MCP Planner | 完成（真实 Lima/Kodi 验收通过；host 70 测试通过；待协调人集成） | 2026-12-25 |
