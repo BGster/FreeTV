@@ -155,6 +155,110 @@ def mcp_check() -> list[dict[str, Any]]:
     return responses
 
 
+def gaming_check() -> dict[str, Any]:
+    """Real TV↔gaming mode switch on the shared Xvfb :99 display."""
+    # Put Kodi into a known playing state so launch can pause it and stop can resume it.
+    _, played = cli(
+        "call", "media.search_play", "--args",
+        '{"query":"流浪地球","provider":"local","autoplay":true}', "--session-id", "live-gaming",
+    )
+    assert played["ok"] and played["result"]["status"] == "playing", played
+    player = active_player()
+    assert player_speed(player["playerid"]) == 1, "Kodi is not playing before gaming mode"
+
+    status, gaming_status, _ = web_json("GET", "/api/gaming/status")
+    # Start from a clean TV state even if an older game process is still alive.
+    if gaming_status.get("mode") == "gaming":
+        web_json("POST", "/api/gaming/stop", {})
+        time.sleep(0.5)
+        status, gaming_status, _ = web_json("GET", "/api/gaming/status")
+    assert status == 200 and gaming_status["ok"], gaming_status
+    assert gaming_status["retroarch"]["installed"], gaming_status
+    assert gaming_status["retroarch"]["version"], gaming_status
+    cores = gaming_status["cores"]
+    assert cores, "no libretro cores installed"
+    games = gaming_status["games"]
+    assert any(game["id"] == "freetv-homebrew" for game in games), games
+    assert gaming_status["mode"] == "tv", gaming_status
+
+    status, launched, _ = web_json("POST", "/api/gaming/launch", {"game": "freetv-homebrew"})
+    assert status == 200 and launched["ok"] and launched["mode"] == "gaming", launched
+    assert launched["core"] == "nestopia", launched
+    assert launched["kodi"]["paused"] is True, launched
+    gaming_now = {}
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        status, gaming_now, _ = web_json("GET", "/api/gaming/status")
+        if gaming_now.get("mode") == "gaming" and gaming_now["running"].get("window_ready"):
+            break
+        time.sleep(0.3)
+    assert gaming_now.get("mode") == "gaming", gaming_now
+
+    # The Xvfb :99 frame must show the real game, not a black screen.
+    game_png = STATE / "game-screen.png"
+    display_env = dict(os.environ, DISPLAY=":99", XAUTHORITY=str(STATE / "Xauthority"), HOME="/var/lib/freetv")
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "x11grab", "-video_size", "1280x720",
+         "-i", ":99", "-frames:v", "1", str(game_png)],
+        env=display_env, check=True, timeout=30,
+    )
+    assert game_png.stat().st_size > 10_000, game_png
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(game_png), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        capture_output=True, timeout=60, check=False,
+    ).stdout
+    mean = sum(raw) / max(1, len(raw))
+    assert len(raw) > 1_000_000 and mean > 5.0, f"game frame looks black (mean={mean:.2f})"
+
+    input_results = {}
+    for action in ("right", "down", "a", "pause", "pause"):
+        status, result, _ = web_json("POST", "/api/gaming/input", {"action": action, "hold_ms": 120})
+        assert status == 200 and result["ok"], result
+        input_results[action] = result["method"]
+
+    status, config, _ = web_json("POST", "/api/gaming/config", {"updates": {"video_vsync": "false"}})
+    assert status == 200 and config["ok"] and config["updated"] == {"video_vsync": "false"}, config
+    status, config_read, _ = web_json("POST", "/api/gaming/config", {})
+    assert status == 200 and config_read["config"]["video_vsync"] == "false", config_read
+    assert config_read["config"]["config_save_on_exit"] == "false", config_read
+
+    status, stopped, _ = web_json("POST", "/api/gaming/stop", {})
+    assert status == 200 and stopped["ok"] and stopped["mode"] == "tv", stopped
+    assert stopped["stopped"] is True, stopped
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        status, gaming_now, _ = web_json("GET", "/api/gaming/status")
+        if gaming_now.get("mode") == "tv":
+            break
+        time.sleep(0.3)
+    assert gaming_now.get("mode") == "tv", gaming_now
+    assert rpc("JSONRPC.Ping") == "pong"
+    restored_player = active_player()
+    deadline = time.monotonic() + 15
+    speed = player_speed(restored_player["playerid"])
+    while speed != 1 and time.monotonic() < deadline:
+        time.sleep(0.2)
+        speed = player_speed(restored_player["playerid"])
+    assert speed == 1, "Kodi playback was not resumed after gaming mode"
+    # RetroArch must not rewrite the managed config on exit.
+    status, config_after, _ = web_json("POST", "/api/gaming/config", {})
+    assert status == 200 and config_after["config"]["config_save_on_exit"] == "false", config_after
+    assert config_after["config"]["input_player1_start"] == "return", config_after
+
+    return {
+        "ok": True,
+        "game": "freetv-homebrew",
+        "core": launched["core"],
+        "pid": launched["pid"],
+        "cores": [core["name"] for core in cores],
+        "game_frame_mean": round(mean, 2),
+        "inputs": input_results,
+        "config_updated": config["updated"],
+        "kodi_resumed": speed == 1,
+        "stopped": True,
+    }
+
+
 def main() -> None:
     apply_env_file()
     jellyfin_key = os.environ.get("FREETV_JELLYFIN_API_KEY", "")
@@ -354,6 +458,8 @@ def main() -> None:
     assert web_notify["result"]["spoke"] is True, web_voice
     assert jellyfin_key not in voice_raw.decode("utf-8") and "api_key" not in voice_raw.decode("utf-8")
 
+    gaming = gaming_check()
+
     lines = audit.read_text().splitlines()[previous:]
     events = [json.loads(line) for line in lines]
     new_audit_text = "\n".join(lines)
@@ -412,6 +518,7 @@ def main() -> None:
             "transcript": web_voice["transcript"], "response": web_voice["response"],
             "spoke": web_notify["result"]["spoke"],
         },
+        "gaming": gaming,
         "new_audit_events": len(events), "audit_path": str(audit),
         "audit_redaction_ok": True,
     }

@@ -103,6 +103,14 @@ def _parser() -> argparse.ArgumentParser:
     web.add_argument("--port", type=int, default=int(os.environ.get("FREETV_WEB_PORT", "8090")))
     _planner_options(web)
 
+    gaming = commands.add_parser("gaming", help="control the RetroArch gaming mode on the shared Xvfb display")
+    gaming.add_argument("gaming_action", choices=["status", "launch", "stop", "input", "config"])
+    gaming.add_argument("--game", default=None, help="game id/title to launch (default: first available game)")
+    gaming.add_argument("--core", default=None, help="libretro core name (default: inferred from the rom suffix)")
+    gaming.add_argument("--action", dest="input_action", default=None, help="input action for 'gaming input' (d-pad/a/b/x/y/start/select or pause/menu/reset/save_state/load_state)")
+    gaming.add_argument("--hold-ms", type=int, default=120, help="key hold duration in ms for button inputs (20..5000)")
+    gaming.add_argument("--set", dest="config_updates", action="append", default=[], metavar="KEY=VALUE", help="config key=value to persist (repeatable)")
+
     mcp = commands.add_parser("mcp", help="serve MCP JSON-RPC on stdio until EOF")
     mcp.add_argument("--read-only", action="store_true", help="expose schemas but reject tools/call for untrusted planning clients")
     config = commands.add_parser("mcp-config", help="print an isolated OpenCode config for registering the FreeTV MCP server")
@@ -237,6 +245,35 @@ def main(argv: list[str] | None = None) -> int:
             )
         except ValueError as error:
             result = {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": str(error)}}
+        _print(result)
+        return 0 if result.get("ok") else 1
+    if options.command == "gaming":
+        from .gaming import GamingManager
+
+        manager = GamingManager(state_dir=options.state_dir, kodi_url=options.kodi_url)
+        try:
+            if options.gaming_action == "status":
+                result = manager.status()
+            elif options.gaming_action == "launch":
+                result = manager.launch(options.game, options.core)
+            elif options.gaming_action == "stop":
+                result = manager.stop()
+            elif options.gaming_action == "input":
+                if not options.input_action:
+                    raise ValueError("--action is required for 'gaming input'")
+                result = manager.input(options.input_action, options.hold_ms, session_id="cli")
+            else:
+                updates = {}
+                for item in options.config_updates:
+                    if "=" not in item:
+                        raise ValueError(f"--set expects KEY=VALUE, got: {item}")
+                    key, value = item.split("=", 1)
+                    updates[key.strip()] = value.strip()
+                result = manager.update_config(updates) if updates else manager.get_config()
+        except ValueError as error:
+            result = {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": str(error)}}
+        except TransportError as error:
+            result = {"ok": False, "error": {"code": error.code, "message": str(error)}}
         _print(result)
         return 0 if result.get("ok") else 1
     options.state_dir.mkdir(parents=True, exist_ok=True)

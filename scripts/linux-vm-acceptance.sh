@@ -123,6 +123,12 @@ limactl shell --workdir /tmp "$VM_NAME" -- sudo -u freetv sh -c \
   'DISPLAY=:99 XAUTHORITY=/var/lib/freetv/state/Xauthority ffmpeg -y -loglevel error -f x11grab -video_size 1280x720 -i :99 -frames:v 1 /var/lib/freetv/state/tv-evidence.png'
 limactl shell --workdir /tmp "$VM_NAME" -- sudo -u freetv cat /var/lib/freetv/state/tv-evidence.png >"$EVIDENCE_DIR/tv-screen.png"
 
+# Gaming mode evidence: the guest acceptance captures the real RetroArch frame
+# from Xvfb :99 into game-screen.png; copy it out and record the gaming status.
+limactl shell --workdir /tmp "$VM_NAME" -- sudo -u freetv cat /var/lib/freetv/state/game-screen.png >"$EVIDENCE_DIR/game-screen.png"
+curl --fail --silent --show-error --max-time 10 \
+  http://127.0.0.1:8090/api/gaming/status >"$EVIDENCE_DIR/host-web-gaming-status.json"
+
 curl --fail --silent --show-error --max-time 10 \
   -H 'Content-Type: application/json' \
   -d '{"text":"现在播放状态","session_id":"host-acceptance"}' \
@@ -185,6 +191,8 @@ agent_status = json.loads((root / "host-web-agent-status.json").read_text())
 agent_rules = json.loads((root / "host-web-agent-rules.json").read_text())
 agent_auto = json.loads((root / "host-web-agent-auto.json").read_text())
 audit = json.loads((root / "host-web-audit.json").read_text())
+gaming_status = json.loads((root / "host-web-gaming-status.json").read_text())
+guest = json.loads((root / "guest-acceptance.json").read_text())
 voice_wav = (root / "voice-input.wav").read_bytes()
 assert ping["result"] == "pong", ping
 novnc = (root / "host-novnc.html").read_text(encoding="utf-8")
@@ -196,6 +204,16 @@ for action in ("home", "right", "select"):
     assert remote.get("ok") and remote["remote"]["result"] == "OK", remote
 png = (root / "tv-screen.png").read_bytes()
 assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 10_000, "tv screenshot invalid"
+game_png = (root / "game-screen.png").read_bytes()
+assert game_png[:8] == b"\x89PNG\r\n\x1a\n" and len(game_png) > 10_000, "game screenshot invalid"
+assert guest["gaming"]["ok"] and guest["gaming"]["game"] == "freetv-homebrew", guest["gaming"]
+assert guest["gaming"]["core"] == "nestopia" and guest["gaming"]["kodi_resumed"], guest["gaming"]
+assert guest["gaming"]["game_frame_mean"] > 5.0, guest["gaming"]
+assert set(guest["gaming"]["inputs"].values()) <= {"xdotool", "retroarch-udp"}, guest["gaming"]
+assert gaming_status["ok"] and gaming_status["mode"] == "tv", gaming_status
+assert gaming_status["retroarch"]["installed"], gaming_status
+assert gaming_status["cores"], gaming_status
+assert any(game["id"] == "freetv-homebrew" for game in gaming_status["games"]), gaming_status
 assert degraded["ok"] and degraded.get("jellyfin") == [], degraded
 assert library["ok"] and library["media"] and library["channels"], library
 iptv_channel = (root / "host-iptv-channel.txt").read_text(encoding="utf-8").strip()
@@ -257,6 +275,14 @@ summary = {
     "guest_services_active": services,
     "host_remote": "home/right/select OK",
     "tv_screen_png_bytes": len(png),
+    "game_screen_png_bytes": len(game_png),
+    "gaming": {
+        "ok": guest["gaming"]["ok"], "game": guest["gaming"]["game"],
+        "core": guest["gaming"]["core"], "game_frame_mean": guest["gaming"]["game_frame_mean"],
+        "inputs": guest["gaming"]["inputs"], "kodi_resumed": guest["gaming"]["kodi_resumed"],
+        "host_mode": gaming_status["mode"],
+        "cores": [core["name"] for core in gaming_status["cores"]],
+    },
     "host_web_jellyfin_playback": jellyfin_play["result"]["playback"],
     "host_web_voice_transcript": voice["transcript"],
     "host_web_voice_response": voice["response"],

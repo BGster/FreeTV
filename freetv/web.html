@@ -332,6 +332,55 @@ textarea:focus, input[type="text"]:focus { border-color: var(--accent); }
     </section>
 
     <section class="panel">
+      <h2>
+        <span>游戏模式 <span class="hint" id="gamingMode">检测中…</span></span>
+        <button class="sync-btn" id="gamingStopBtn" type="button">返回电视</button>
+      </h2>
+      <div class="sync-status" id="gamingStatus">通过 RetroArch 在主屏 Xvfb :99 直接运行游戏；进入游戏模式会暂停 Kodi 并接管画面。</div>
+      <div class="remote-row">
+        <button class="remote-btn small accent" type="button" id="gamingLaunchBtn">启动游戏</button>
+        <select id="gamingGameSelect" aria-label="选择游戏"></select>
+      </div>
+      <details id="gamingLibraryDetails">
+        <summary>核心与游戏库 <span id="gamingCount">0 核心 / 0 游戏</span></summary>
+        <div class="media-list" id="gamingLibrary"></div>
+      </details>
+      <div class="remote-row" aria-label="游戏手柄按键">
+        <button class="remote-btn small" type="button" data-ginput="up">▲</button>
+        <button class="remote-btn small" type="button" data-ginput="left">◀</button>
+        <button class="remote-btn small accent" type="button" data-ginput="a">A</button>
+        <button class="remote-btn small" type="button" data-ginput="b">B</button>
+        <button class="remote-btn small" type="button" data-ginput="right">▶</button>
+        <button class="remote-btn small" type="button" data-ginput="down">▼</button>
+        <button class="remote-btn small" type="button" data-ginput="start">Start</button>
+        <button class="remote-btn small" type="button" data-ginput="select">Select</button>
+      </div>
+      <details id="gamingConfigDetails">
+        <summary>性能与显示配置</summary>
+        <div class="remote-row">
+          <label class="voice-label" for="gamingDriver" style="margin:0">视频驱动</label>
+          <select id="gamingDriver">
+            <option value="gl">gl</option>
+            <option value="sdl2">sdl2</option>
+            <option value="vulkan">vulkan</option>
+          </select>
+          <label class="voice-label" for="gamingAspect" style="margin:0">宽高比</label>
+          <select id="gamingAspect">
+            <option value="4:3">4:3</option>
+            <option value="16:9">16:9</option>
+          </select>
+        </div>
+        <div class="remote-row">
+          <label class="checkbox-label"><input type="checkbox" id="gamingVsync"> 垂直同步</label>
+          <label class="checkbox-label"><input type="checkbox" id="gamingSmooth"> 画面平滑</label>
+          <label class="voice-label" for="gamingFrameDelay" style="margin:0">帧延迟</label>
+          <input id="gamingFrameDelay" type="number" min="0" max="30" value="0" style="width:64px">
+          <button class="small-btn" id="gamingConfigApply" type="button">保存配置</button>
+        </div>
+      </details>
+    </section>
+
+    <section class="panel">
       <h2>AI 助手 · 小飞 <span class="hint">文字 / Fcitx5 语音直输 / WAV 兜底</span></h2>
       <div class="agent-bar">
         <span class="agent-pill" id="agentPill">Agent 运行时检测中…</span>
@@ -912,6 +961,145 @@ document.addEventListener("keydown", event => {
   sendRemote(action);
 });
 
+const gamingLabels = { a: "A", b: "B", x: "X", y: "Y", start: "Start", select: "Select",
+  up: "上", down: "下", left: "左", right: "右", l: "L", r: "R",
+  pause: "暂停/继续", menu: "菜单", reset: "重置", save_state: "存档", load_state: "读档" };
+let gamingCurrentGame = "";
+
+async function refreshGaming() {
+  try {
+    const status = await api("/api/gaming/status");
+    if (!status.ok) throw new Error(status.error || "unavailable");
+    const installed = status.retroarch && status.retroarch.installed;
+    const cores = status.cores || [];
+    const games = status.games || [];
+    const running = status.running;
+    const mode = status.mode;
+    $("gamingMode").textContent = !installed ? "未安装 RetroArch"
+      : mode === "gaming" ? "游戏中 · " + (running.game || running.core || "") : "电视模式";
+    $("gamingStatus").textContent = !installed
+      ? "RetroArch 未安装：在 VM 内运行 scripts/install-gaming.sh 后可用。"
+      : mode === "gaming"
+        ? "正在通过 " + running.core + " 运行 “" + running.game + "”（pid " + running.pid + "），主屏已切换到游戏画面。"
+        : "主屏为 Kodi 电视画面；启动游戏后 noVNC 主屏会直接切换到真实游戏画面。";
+    $("gamingStopBtn").disabled = mode !== "gaming";
+    $("gamingLaunchBtn").disabled = !installed || !games.length;
+    const select = $("gamingGameSelect");
+    select.innerHTML = "";
+    games.forEach((game, index) => {
+      const option = document.createElement("option");
+      option.value = game.id;
+      option.textContent = game.title + (game.core_hint ? "（" + game.core_hint + "）" : "");
+      if ((running && running.game === game.id) || (!running && gamingCurrentGame === game.id && index === 0)) option.selected = true;
+      select.appendChild(option);
+    });
+    $("gamingCount").textContent = cores.length + " 核心 / " + games.length + " 游戏";
+    const library = $("gamingLibrary");
+    library.textContent = "";
+    if (!cores.length && !games.length) {
+      const empty = document.createElement("div");
+      empty.className = "empty-hint";
+      empty.textContent = "无已装核心或游戏";
+      library.appendChild(empty);
+    }
+    cores.forEach(core => {
+      const node = document.createElement("div");
+      node.className = "msg sys";
+      node.textContent = "核心：" + core.name;
+      library.appendChild(node);
+    });
+    games.forEach(game => {
+      const node = document.createElement("div");
+      node.className = "msg ai";
+      node.textContent = "游戏：" + game.title + "（" + game.path + "）";
+      library.appendChild(node);
+    });
+    const config = status.config || {};
+    if (document.activeElement === document.body) {
+      $("gamingDriver").value = config.video_driver || "gl";
+      $("gamingAspect").value = config.video_aspect_ratio || "4:3";
+      $("gamingVsync").checked = config.video_vsync === "true";
+      $("gamingSmooth").checked = config.video_smooth === "true";
+      $("gamingFrameDelay").value = parseInt(config.video_frame_delay || "0", 10);
+    }
+  } catch (error) {
+    $("gamingMode").textContent = "不可用";
+    $("gamingStatus").textContent = "游戏模式状态获取失败：" + error.message;
+    $("gamingLaunchBtn").disabled = true;
+    $("gamingStopBtn").disabled = true;
+  }
+}
+
+async function launchGame() {
+  const game = $("gamingGameSelect").value || null;
+  try {
+    const result = await api("/api/gaming/launch", game ? { game, session_id: sessionId } : { session_id: sessionId });
+    if (!result.ok) {
+      toast("启动游戏失败：" + (result.error && result.error.message || "未知错误"));
+      return;
+    }
+    gamingCurrentGame = result.game;
+    toast("已启动 " + result.game + "（" + result.core + "），主屏切换到游戏画面");
+    setTimeout(refreshGaming, 1500);
+  } catch (error) {
+    toast("启动游戏失败：" + error.message);
+  }
+}
+
+async function stopGaming() {
+  try {
+    const result = await api("/api/gaming/stop", { session_id: sessionId });
+    if (!result.ok) {
+      toast("退出游戏失败：" + (result.error && result.error.message || "未知错误"));
+      return;
+    }
+    toast("已退出游戏，恢复 Kodi 电视画面");
+    refreshGaming();
+  } catch (error) {
+    toast("退出游戏失败：" + error.message);
+  }
+}
+
+async function sendGameInput(action) {
+  try {
+    const result = await api("/api/gaming/input", { action, hold_ms: 150, session_id: sessionId });
+    if (!result.ok) {
+      toast("按键失败：" + (result.error && result.error.message || "未知错误"));
+      return;
+    }
+    toast("已发送 " + (gamingLabels[result.action] || result.action));
+  } catch (error) {
+    toast("按键失败：" + error.message);
+  }
+}
+
+document.querySelectorAll("[data-ginput]").forEach(button => {
+  button.addEventListener("click", () => sendGameInput(button.dataset.ginput));
+});
+$("gamingLaunchBtn").onclick = launchGame;
+$("gamingStopBtn").onclick = stopGaming;
+$("gamingConfigApply").onclick = async () => {
+  try {
+    const result = await api("/api/gaming/config", {
+      updates: {
+        video_driver: $("gamingDriver").value,
+        video_aspect_ratio: $("gamingAspect").value,
+        video_vsync: String($("gamingVsync").checked),
+        video_smooth: String($("gamingSmooth").checked),
+        video_frame_delay: String(parseInt($("gamingFrameDelay").value || "0", 10)),
+      },
+      session_id: sessionId,
+    });
+    if (!result.ok) {
+      toast("保存配置失败：" + (result.error && result.error.message || "未知错误"));
+      return;
+    }
+    toast("配置已保存" + (result.applies_on_next_launch ? "（下次启动游戏生效）" : ""));
+  } catch (error) {
+    toast("保存配置失败：" + error.message);
+  }
+};
+
 async function refresh(showError = true) {
   try {
     const status = await api("/api/status");
@@ -941,10 +1129,12 @@ async function refresh(showError = true) {
 connectScreen();
 refresh(false);
 refreshAgent();
+refreshGaming();
 loadLibrary().then(() => {
   logMessage("sys", "小飞已就绪：选择真实 IPTV 频道、使用遥控器，或在下方输入指令。");
 });
 setInterval(() => refresh(false), 5000);
+setInterval(() => refreshGaming(), 8000);
 </script>
 </body>
 </html>

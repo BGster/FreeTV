@@ -4,6 +4,7 @@
 
 | feature | 标题 | 状态 | 最近更新 |
 | --- | --- | --- | --- |
+| [`linux-gaming-retroarch`](linux-gaming-retroarch.md) | 集成游戏组件（RetroArch + 自制开源 NES homebrew）到 FreeTV Linux VM，TV↔游戏模式切换与真实画面联动 | 完成（host 165 测试通过；Lima VM 实测与验收通过；待协调人集成） | 2026-12-25 |
 | [`linux-agent-runtimes`](linux-agent-runtimes.md) | 集成智能体组件（Magpie / Pi Agent / Orca CLI）到 FreeTV Linux VM，统一可切换 Agent Runtime | 完成（host 148 测试通过；Lima VM 验收通过；待协调人集成） | 2026-12-25 |
 | [`linux-channel-switch-latency`](linux-channel-switch-latency.md) | Linux VM IPTV 换台延迟实测剖析与低延迟优化（源测速排序、播放缓存、Kodi/VNC 调优、验收修复） | 完成（host 132 测试通过；优化前后 VM 实测与验收通过；待协调人集成） | 2026-12-25 |
 | [`linux-real-tv-experience`](linux-real-tv-experience.md) | Linux VM 升级为真实可看、可播、可控的 TV 基础体验（noVNC + 真实 IPTV 同步 + 遥控控制台） | 完成（host 122 测试通过；真实 Lima/Kodi 验收通过；待协调人集成） | 2026-12-25 |

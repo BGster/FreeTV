@@ -196,6 +196,34 @@ def check_fcitx5(env: dict[str, str]) -> dict[str, Any]:
     return _check("fcitx5", "warn", "fcitx5 not installed (optional desktop voice input)", critical=False, **extra)
 
 
+def check_retroarch(env: dict[str, str]) -> dict[str, Any]:
+    from .gaming import GamingManager
+
+    manager = GamingManager(state_dir=None)
+    binary = shutil.which(manager.retroarch_bin)
+    version = manager.version() if binary else ""
+    extra = {"installed": bool(binary), "version": version, "binary": binary or ""}
+    if binary:
+        return _check("retroarch", "ok", f"retroarch {version or '(version unknown)'} at {binary}", critical=False, **extra)
+    return _check(
+        "retroarch", "warn", "retroarch not installed (optional gaming mode)", critical=False, **extra,
+    )
+
+
+def check_retroarch_cores(env: dict[str, str]) -> dict[str, Any]:
+    from .gaming import GamingManager
+
+    manager = GamingManager(state_dir=None)
+    cores = [core["name"] for core in manager.cores()]
+    games = [game["id"] for game in manager.games()]
+    extra = {"installed": bool(cores), "cores": cores[:20], "core_count": len(cores), "games": games[:20]}
+    if cores and games:
+        return _check("retroarch_cores", "ok", f"{len(cores)} core(s), {len(games)} game(s): {', '.join(cores[:5])}", critical=False, **extra)
+    if cores:
+        return _check("retroarch_cores", "warn", f"{len(cores)} core(s) installed but no games in {manager.games_dir}", critical=False, **extra)
+    return _check("retroarch_cores", "warn", "no libretro cores found", critical=False, **extra)
+
+
 def check_systemd() -> dict[str, Any]:
     binary = shutil.which("systemctl")
     if not binary:
@@ -264,6 +292,8 @@ def run_doctor(
         check_tts(environment),
         check_asr(environment),
         check_fcitx5(environment),
+        check_retroarch(environment),
+        check_retroarch_cores(environment),
         check_systemd(),
         _agent_check("orca", environment, timeout),
         _agent_check("pi", environment, timeout),

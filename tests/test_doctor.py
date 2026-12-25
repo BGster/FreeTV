@@ -78,7 +78,8 @@ class DoctorTests(unittest.TestCase):
         by_name = {check["name"]: check for check in report["checks"]}
         self.assertEqual(
             set(by_name),
-            {"kodi", "web", "jellyfin", "tts", "asr", "fcitx5", "systemd", "orca", "pi", "magpie", "mcp_server"},
+            {"kodi", "web", "jellyfin", "tts", "asr", "fcitx5", "systemd", "orca", "pi", "magpie", "mcp_server",
+             "retroarch", "retroarch_cores"},
         )
         for name in ("kodi", "web", "jellyfin", "tts", "asr", "fcitx5", "systemd"):
             self.assertEqual(by_name[name]["status"], "ok", by_name[name])
@@ -89,6 +90,9 @@ class DoctorTests(unittest.TestCase):
         self.assertGreater(by_name["mcp_server"]["tool_count"], 0)
         self.assertTrue(by_name["fcitx5"]["installed"])
         self.assertEqual(by_name["fcitx5"]["version"], "fcitx5 5.1.7")
+        self.assertEqual(by_name["retroarch"]["status"], "warn", by_name["retroarch"])
+        self.assertFalse(by_name["retroarch"]["installed"])
+        self.assertEqual(by_name["retroarch_cores"]["status"], "warn", by_name["retroarch_cores"])
         self.assertIn("planner=scripted", by_name["web"]["detail"])
         serialized = json.dumps(report, ensure_ascii=False)
         self.assertNotIn("super-secret-jellyfin-key", serialized)
@@ -186,7 +190,7 @@ class DoctorTests(unittest.TestCase):
             report = json.loads(result.stdout)
             self.assertFalse(report["ok"])
             names = {check["name"] for check in report["checks"]}
-            self.assertEqual(names, {"kodi", "web", "jellyfin", "tts", "asr", "fcitx5", "systemd", "orca", "pi", "magpie", "mcp_server"})
+            self.assertEqual(names, {"kodi", "web", "jellyfin", "tts", "asr", "fcitx5", "systemd", "orca", "pi", "magpie", "mcp_server", "retroarch", "retroarch_cores"})
             by_name = {check["name"]: check for check in report["checks"]}
             self.assertEqual(by_name["kodi"]["status"], "fail")
             self.assertEqual(by_name["web"]["status"], "fail")

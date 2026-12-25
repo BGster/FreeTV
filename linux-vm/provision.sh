@@ -128,6 +128,13 @@ if [[ -x "$REPO/scripts/install-fcitx5-voice-input.sh" ]]; then
     *) echo "[provision] WARN: fcitx5-voice-input setup exited $VOICEINPUT_RC" >&2 ;;
   esac
 fi
+if [[ -f "$REPO/scripts/install-gaming.sh" ]]; then
+  GAMING_RC=0
+  bash "$REPO/scripts/install-gaming.sh" || GAMING_RC=$?
+  if [[ "$GAMING_RC" != "0" ]]; then
+    echo "[provision] WARN: gaming install exited $GAMING_RC (TV mode keeps working without RetroArch)" >&2
+  fi
+fi
 if [[ -x "$REPO/scripts/install-agent-runtimes.sh" ]]; then
   AGENT_RC=0
   AGENT_ARGS=(--state-dir "$STATE" --user freetv)
