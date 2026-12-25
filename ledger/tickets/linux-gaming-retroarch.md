@@ -36,6 +36,7 @@ FreeTV Linux VM（Ubuntu 24.04 ARM64 + Xvfb `:99` + noVNC `:6080` + Web 控制�
 ## 证据与 commit
 
 - 分支：`BGster/linux-gaming-retroarch`（基线 `develop` `f10d195`）
+- `558879c` feat(linux): integrate RetroArch gaming mode with TV switch, input and config
 - host 单测：`python3 -m unittest discover -s tests` 165 tests OK（含新增 `tests/test_gaming.py` 17 tests）
 - VM 实测（`freetv-linux`，Ubuntu 24.04 arm64，retroarch 1.18.0 + 5 个 libretro 核心：gambatte/genesis_plus_gx/mgba/nestopia/snes9x）：
   - `/api/gaming/launch` 真实启动 `freetv-homebrew`（nestopia 核心，pid 4971），Xvfb `:99` 抓帧非黑（`game_frame_mean=150.22`，证据 `.freetv-evidence/game-screen.png`，30039 B）；
