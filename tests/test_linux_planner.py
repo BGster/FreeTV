@@ -22,6 +22,7 @@ class LinuxPlannerTests(unittest.TestCase):
             ("小飞，打开 Kodi 搜流浪地球", ["app.launch", "media.search_play"]),
             ("打开 Kodi", ["app.launch"]),
             ("播放星际穿越", ["app.launch", "media.search_play"]),
+            ("换到 CCTV", ["app.launch", "media.search_play"]),
             ("音量调到 35", ["device.set_volume"]),
             ("现在播放状态", ["screen.observe"]),
         ]
@@ -33,6 +34,8 @@ class LinuxPlannerTests(unittest.TestCase):
         self.assertEqual(media["arguments"], {"query": "流浪地球", "provider": "local", "autoplay": True})
         volume = self.planner.plan("音量调到 35", {})["calls"][0]
         self.assertEqual(volume["arguments"], {"volume": 35, "stream": "media"})
+        switched = self.planner.plan("换到 CCTV", {})["calls"][-1]
+        self.assertEqual(switched["arguments"], {"query": "CCTV", "provider": "auto", "autoplay": True, "selection_index": 1})
 
     def test_second_uses_pending_local_media_and_unknown_command_is_offline_message(self) -> None:
         pending = {"query": "流浪", "candidates": [{"index": 1, "title": "流浪地球"}, {"index": 2, "title": "流浪地球-预告"}]}

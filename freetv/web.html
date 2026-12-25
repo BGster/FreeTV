@@ -182,6 +182,16 @@ summary { cursor: pointer; color: var(--muted); font-size: 12px; }
   display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow: auto;
   margin-bottom: 10px; padding-right: 2px;
 }
+.agent-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.agent-pill {
+  display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px;
+  border: 1px solid #2c6f8a; background: #102534; color: #bde7ff; font-size: 11px;
+}
+.agent-bar select {
+  border: 1px solid #2c425d; background: #0d1724; color: var(--text); border-radius: 8px;
+  padding: 5px 8px; font-size: 12px;
+}
+#agentTrace { margin-bottom: 8px; min-height: 14px; }
 .msg { padding: 8px 10px; border-radius: 10px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
 .msg.user { align-self: flex-end; background: #17354b; border: 1px solid #2a5d80; max-width: 90%; }
 .msg.ai { align-self: flex-start; background: #0d1724; border: 1px solid #25384f; max-width: 96%; }
@@ -323,6 +333,17 @@ textarea:focus, input[type="text"]:focus { border-color: var(--accent); }
 
     <section class="panel">
       <h2>AI 助手 · 小飞 <span class="hint">文字 / Fcitx5 语音直输 / WAV 兜底</span></h2>
+      <div class="agent-bar">
+        <span class="agent-pill" id="agentPill">Agent 运行时检测中…</span>
+        <select id="agentBackend" aria-label="Agent 后端">
+          <option value="auto">Auto</option>
+          <option value="orca">Orca</option>
+          <option value="pi">Pi Agent</option>
+          <option value="magpie">Magpie</option>
+          <option value="rules">Rules</option>
+        </select>
+      </div>
+      <div class="voice-label" id="agentTrace">最近指令的后端与工具调用会显示在这里。</div>
       <div class="assistant-log" id="assistantLog"></div>
       <div class="assistant-input">
         <textarea id="command" rows="2" placeholder="例如：小飞，播放流浪地球"></textarea>
@@ -370,6 +391,41 @@ let mediaItems = [];
 let currentChannelIndex = -1;
 let currentVolume = 30;
 let toastTimer = null;
+const agentLabels = { auto: "Auto", orca: "Orca", pi: "Pi Agent", magpie: "Magpie", rules: "Rules" };
+
+async function refreshAgent() {
+  try {
+    const status = await api("/api/agent/status");
+    const select = $("agentBackend");
+    ["auto", "orca", "pi", "magpie", "rules"].forEach(name => {
+      const option = select.querySelector('option[value="' + name + '"]');
+      const probe = status.backends && status.backends[name];
+      const available = name === "auto" || name === "rules" || Boolean(probe && probe.available);
+      option.textContent = (agentLabels[name] || name) + (available ? "" : " (未安装)");
+    });
+    select.value = status.configured_backend;
+    const configured = agentLabels[status.configured_backend] || status.configured_backend;
+    const active = agentLabels[status.active_backend] || status.active_backend;
+    $("agentPill").textContent = "Agent · " + configured + " → " + active + " · MCP " + status.mcp_tool_count + " 工具";
+    $("agentPill").title = Object.keys(status.backends || {}).map(name =>
+      name + ": " + (status.backends[name].available ? "可用" : (status.backends[name].detail || "不可用"))
+    ).join("\n");
+  } catch (error) {
+    $("agentPill").textContent = "Agent 状态不可用";
+  }
+}
+
+function agentTrace(result) {
+  const planner = result.planner || {};
+  const requested = planner.requested || "-";
+  const used = planner.used || "-";
+  let text = "后端：" + (agentLabels[used] || used);
+  if (requested !== used) text += "（请求 " + (agentLabels[requested] || requested) + "）";
+  if (planner.fallback_reason) text += " · 降级：" + planner.fallback_reason;
+  const tools = (result.results || []).map(item => item.tool + (item.ok ? " ✓" : " ✗"));
+  if (tools.length) text += " · 工具：" + tools.join("、");
+  return text;
+}
 
 async function api(path, body) {
   const options = body ? {
@@ -698,6 +754,7 @@ async function command(text) {
   $("response").textContent = "小飞正在处理…";
   try {
     const result = await api("/api/command", { text, session_id: sessionId });
+    $("agentTrace").textContent = agentTrace(result);
     showResponse(describe(result));
     if (result.results) {
       const media = result.results.find(item => item.tool === "media.search_play" && item.ok);
@@ -713,6 +770,15 @@ async function command(text) {
   await refresh(false);
 }
 $("send").onclick = () => command($("command").value);
+$("agentBackend").onchange = async () => {
+  try {
+    const status = await api("/api/agent/backend", { backend: $("agentBackend").value });
+    toast("已切换 Agent 后端：" + (agentLabels[status.configured_backend] || status.configured_backend));
+    await refreshAgent();
+  } catch (error) {
+    toast("切换失败：" + error.message);
+  }
+};
 $("command").addEventListener("keydown", event => {
   if ((event.ctrlKey || event.metaKey) && event.key === "Enter") command($("command").value);
 });
@@ -874,6 +940,7 @@ async function refresh(showError = true) {
 
 connectScreen();
 refresh(false);
+refreshAgent();
 loadLibrary().then(() => {
   logMessage("sys", "小飞已就绪：选择真实 IPTV 频道、使用遥控器，或在下方输入指令。");
 });

@@ -137,6 +137,15 @@ curl --fail --silent --show-error --max-time 10 \
   http://127.0.0.1:8090/api/status >"$EVIDENCE_DIR/host-web-status.json"
 
 curl --fail --silent --show-error --max-time 10 \
+  http://127.0.0.1:8090/api/agent/status >"$EVIDENCE_DIR/host-web-agent-status.json"
+curl --fail --silent --show-error --max-time 10 \
+  -H 'Content-Type: application/json' -d '{"backend":"rules"}' \
+  http://127.0.0.1:8090/api/agent/backend >"$EVIDENCE_DIR/host-web-agent-rules.json"
+curl --fail --silent --show-error --max-time 10 \
+  -H 'Content-Type: application/json' -d '{"backend":"auto"}' \
+  http://127.0.0.1:8090/api/agent/backend >"$EVIDENCE_DIR/host-web-agent-auto.json"
+
+curl --fail --silent --show-error --max-time 10 \
   -H 'Content-Type: application/json' \
   -d '{"tool":"media.search_play","arguments":{"query":"星际穿越","provider":"jellyfin","autoplay":true},"session_id":"host-jellyfin"}' \
   http://127.0.0.1:8090/api/tool | tee "$EVIDENCE_DIR/host-web-jellyfin-play.json"
@@ -172,6 +181,9 @@ doctor = json.loads((root / "guest-doctor.json").read_text())
 doctor_checks = {check["name"]: check for check in doctor["checks"]}
 fcitx5_check = (root / "guest-fcitx5-check.txt").read_text()
 status = json.loads((root / "host-web-status.json").read_text())
+agent_status = json.loads((root / "host-web-agent-status.json").read_text())
+agent_rules = json.loads((root / "host-web-agent-rules.json").read_text())
+agent_auto = json.loads((root / "host-web-agent-auto.json").read_text())
 audit = json.loads((root / "host-web-audit.json").read_text())
 voice_wav = (root / "voice-input.wav").read_bytes()
 assert ping["result"] == "pong", ping
@@ -220,6 +232,13 @@ assert doctor_checks["fcitx5"]["status"] in {"ok", "warn"}, doctor_checks["fcitx
 assert "config_main=present" in fcitx5_check and "config_volcengine=present" in fcitx5_check, fcitx5_check
 assert "api_key" not in json.dumps(doctor), "api_key leaked into doctor report"
 assert status["ok"] and status["observation"]["page"]["state"] == "playing", status
+assert set(agent_status["backends"]) >= {"rules", "orca", "pi", "magpie"}, agent_status
+assert agent_status["active_backend"] in {"rules", "orca", "pi", "magpie"}, agent_status
+assert agent_status["mcp_tool_count"] > 0, agent_status
+assert agent_rules["active_backend"] == "rules", agent_rules
+assert agent_auto["active_backend"] in {"rules", "orca", "pi", "magpie"}, agent_auto
+assert command.get("planner", {}).get("used") in {"rules", "orca", "pi", "magpie"}, command
+assert agent_status.get("config_path")
 assert any(event["event"] == "tool.result" for event in audit["events"])
 assert any(
     event["event"] == "feedback.tts" and event.get("args_redacted", {}).get("spoke") is True
@@ -247,6 +266,8 @@ summary = {
     "guest_doctor_ok": doctor["ok"],
     "guest_doctor_checks": {name: check["status"] for name, check in doctor_checks.items()},
     "guest_fcitx5": doctor_checks["fcitx5"],
+    "agent_active_backend": agent_status["active_backend"],
+    "agent_mcp_tool_count": agent_status["mcp_tool_count"],
     "host_web_player": status["observation"]["page"],
     "audit_events_returned": len(audit["events"]),
 }

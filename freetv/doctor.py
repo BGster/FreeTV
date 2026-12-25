@@ -217,6 +217,31 @@ def check_systemd() -> dict[str, Any]:
     return _check("systemd", "fail", f"services not active: {detail}", critical=True, units=dict(zip(units, states, strict=False)))
 
 
+def _agent_check(name: str, env: dict[str, str], timeout: float) -> dict[str, Any]:
+    from .agent_runtime import probe_backend
+
+    probe = probe_backend(name, env, timeout)
+    status = "ok" if probe["available"] else "warn"
+    detail = str(probe.get("detail") or "")
+    hint = str(probe.get("install_hint") or "")
+    if not probe["available"] and hint:
+        detail = f"{detail}; install: {hint}" if detail else f"install: {hint}"
+    extra = {key: probe[key] for key in ("installed", "available", "path", "version", "configured") if key in probe}
+    if hint:
+        extra["install_hint"] = hint
+    return _check(name, status, detail, critical=False, **extra)
+
+
+def _mcp_server_check() -> dict[str, Any]:
+    from .agent_runtime import probe_mcp_server
+
+    probe = probe_mcp_server()
+    return _check(
+        "mcp_server", "ok" if probe["available"] else "fail", probe["detail"],
+        critical=False, available=probe["available"], tool_count=probe.get("tool_count", 0),
+    )
+
+
 def _default_web_url(env: dict[str, str]) -> str:
     host = env.get("FREETV_WEB_HOST", "127.0.0.1")
     port = env.get("FREETV_WEB_PORT", "8090")
@@ -240,6 +265,10 @@ def run_doctor(
         check_asr(environment),
         check_fcitx5(environment),
         check_systemd(),
+        _agent_check("orca", environment, timeout),
+        _agent_check("pi", environment, timeout),
+        _agent_check("magpie", environment, timeout),
+        _mcp_server_check(),
     ]
     ok = not any(check["critical"] and check["status"] == "fail" for check in checks)
     return {"ok": ok, "kodi_url": kodi_url, "web_url": web_url, "checks": checks}

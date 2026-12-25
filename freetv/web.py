@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import os
 import threading
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,9 +14,11 @@ from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
 from . import iptv_sync
+from .agent_runtime import AgentRuntime
 from .errors import user_message_for_error
 from .gateway import ToolGateway
 from .linux_planner import LinuxScriptedPlanner
+from .manifest import ToolManifest
 from .session import Stage0Session
 from .transport import TransportError
 from .voice import MAX_WAV_BYTES, VoiceError, VoicePipeline
@@ -25,16 +28,41 @@ class WebRemote:
     def __init__(
         self, gateway: ToolGateway, audit_path: Path,
         planner: Any | None = None, planner_timeout_s: float = 15,
-        sync_fn: Any | None = None,
+        sync_fn: Any | None = None, agent: AgentRuntime | None = None,
     ) -> None:
+        base_planner = planner or LinuxScriptedPlanner()
         self.session = Stage0Session(
             gateway, audit_path.parent,
-            planner=planner or LinuxScriptedPlanner(), planner_timeout_s=planner_timeout_s,
+            planner=base_planner, planner_timeout_s=planner_timeout_s,
         )
         self.audit_path = audit_path
         self.history: deque[dict[str, Any]] = deque(maxlen=30)
         self.lock = threading.Lock()
         self.sync_fn = sync_fn or iptv_sync.sync_iptv
+        if agent is not None:
+            self.agent = agent
+        elif isinstance(base_planner, AgentRuntime):
+            self.agent = base_planner
+        else:
+            scripted = base_planner if isinstance(base_planner, LinuxScriptedPlanner) else LinuxScriptedPlanner()
+            manifest_path = Path(__file__).with_name("manifest.linux.json")
+            self.agent = AgentRuntime(
+                audit_path.parent, scripted=scripted,
+                manifest=ToolManifest(manifest_path), backend="linux",
+                timeout_s=planner_timeout_s,
+                initial_backend=os.environ.get("FREETV_AGENT_BACKEND") or "rules",
+            )
+
+    def agent_status(self) -> dict[str, Any]:
+        return self.agent.status()
+
+    def set_agent_backend(self, backend: Any) -> dict[str, Any]:
+        if not isinstance(backend, str) or not backend.strip():
+            raise ValueError("backend must be a non-empty string")
+        with self.lock:
+            status = self.agent.set_backend(backend)
+            self.session.planner = self.agent
+        return status
 
     def command(self, text: Any, session_id: Any = "web") -> dict[str, Any]:
         if not isinstance(text, str) or not text.strip() or len(text) > 500:
@@ -204,6 +232,8 @@ class RemoteHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         elif path.path == "/api/status":
             self._json(self.remote.status())
+        elif path.path == "/api/agent/status":
+            self._json(self.remote.agent_status())
         elif path.path == "/api/library":
             self._json(self.remote.library())
         elif path.path == "/api/audit":
@@ -281,6 +311,8 @@ class RemoteHandler(BaseHTTPRequestHandler):
             payload = self._payload()
             if path.path == "/api/command":
                 result = self.remote.command(payload.get("text"), payload.get("session_id", "web"))
+            elif path.path == "/api/agent/backend":
+                result = self.remote.set_agent_backend(payload.get("backend"))
             elif path.path == "/api/tool":
                 result = self.remote.call(
                     payload.get("tool"), payload.get("arguments"), payload.get("session_id", "web")
