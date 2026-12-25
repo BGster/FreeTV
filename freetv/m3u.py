@@ -17,6 +17,7 @@ class M3uChannel:
     tvg_name: str
     group: str
     url: str
+    probe_ms: int = 0
 
 
 def _split_extinf(line: str) -> tuple[str, str]:
@@ -48,6 +49,13 @@ def _attributes(metadata: str) -> dict[str, str]:
     }
 
 
+def _parse_int(value: str) -> int:
+    try:
+        return max(0, int(value.strip()))
+    except ValueError:
+        return 0
+
+
 def _resolve_url(url: str, base: Path | None) -> str:
     if _SCHEME.match(url) or url.startswith("/") or base is None:
         return url
@@ -56,7 +64,8 @@ def _resolve_url(url: str, base: Path | None) -> str:
 
 def parse_m3u_text(text: str, base: Path | None = None) -> list[M3uChannel]:
     channels: list[M3uChannel] = []
-    pending: dict[str, str] | None = None
+    # (title, tvg_name, group, probe_ms)
+    pending: tuple[str, str, str, int] | None = None
     for raw in text.lstrip("\ufeff").splitlines():
         line = raw.strip()
         if not line:
@@ -64,20 +73,22 @@ def parse_m3u_text(text: str, base: Path | None = None) -> list[M3uChannel]:
         if line.startswith("#EXTINF"):
             metadata, title = _split_extinf(line)
             attrs = _attributes(metadata)
-            pending = {
-                "title": title or attrs.get("tvg-name", "").strip(),
-                "tvg_name": attrs.get("tvg-name", "").strip(),
-                "group": attrs.get("group-title", "").strip(),
-            }
+            pending = (
+                title or attrs.get("tvg-name", "").strip(),
+                attrs.get("tvg-name", "").strip(),
+                attrs.get("group-title", "").strip(),
+                _parse_int(attrs.get("probe-ms", "")),
+            )
             continue
         if line.startswith("#"):
             continue
         if pending is None:
             continue
-        if pending["title"]:
+        if pending[0]:
             channels.append(M3uChannel(
-                title=pending["title"], tvg_name=pending["tvg_name"],
-                group=pending["group"], url=_resolve_url(line, base),
+                title=pending[0], tvg_name=pending[1],
+                group=pending[2], url=_resolve_url(line, base),
+                probe_ms=pending[3],
             ))
         pending = None
     return channels

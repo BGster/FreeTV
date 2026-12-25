@@ -79,14 +79,25 @@ class WebRemote:
             output = controller(action.strip().lower(), step=step)
         return {"ok": True, "action": action.strip().lower(), "remote": output}
 
+    def _probe_ms_argument(self, max_probe_ms: Any) -> float | None:
+        if max_probe_ms is None:
+            return None
+        if (
+            not isinstance(max_probe_ms, (int, float)) or isinstance(max_probe_ms, bool)
+            or not 500 <= float(max_probe_ms) <= 30000
+        ):
+            raise ValueError("max_probe_ms must be a number between 500 and 30000")
+        return float(max_probe_ms)
+
     def iptv_sync(
         self, *, max_channels: Any = 15, timeout: Any = 6.0,
-        source_urls: Any = None, session_id: Any = "web",
+        source_urls: Any = None, max_probe_ms: Any = None, session_id: Any = "web",
     ) -> dict[str, Any]:
         if not isinstance(max_channels, int) or isinstance(max_channels, bool) or not 1 <= max_channels <= 30:
             raise ValueError("max_channels must be an integer between 1 and 30")
         if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 1 <= float(timeout) <= 30:
             raise ValueError("timeout must be between 1 and 30 seconds")
+        max_probe_ms = self._probe_ms_argument(max_probe_ms)
         if source_urls is not None:
             if not isinstance(source_urls, list) or not all(isinstance(item, str) for item in source_urls):
                 raise ValueError("source_urls must be an array of strings")
@@ -99,8 +110,10 @@ class WebRemote:
         iptv_dir = getattr(transport, "iptv_dir", None)
         output = Path(iptv_dir) / "live.m3u" if iptv_dir is not None else iptv_sync.DEFAULT_OUTPUT
         with self.lock:
+            extra = {} if max_probe_ms is None else {"max_probe_ms": max_probe_ms}
             result = self.sync_fn(
                 output, source_urls=source_urls, max_channels=max_channels, timeout=float(timeout),
+                **extra,
             )
         return result
 
@@ -282,6 +295,7 @@ class RemoteHandler(BaseHTTPRequestHandler):
                     max_channels=payload.get("max_channels", 15),
                     timeout=payload.get("timeout", 6),
                     source_urls=payload.get("source_urls"),
+                    max_probe_ms=payload.get("max_probe_ms"),
                     session_id=payload.get("session_id", "web"),
                 )
             else:

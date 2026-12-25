@@ -93,6 +93,23 @@ def active_player() -> dict[str, Any]:
     return players[0]
 
 
+def player_file(player_id: int) -> str:
+    item = rpc("Player.GetItem", {"playerid": player_id, "properties": ["file"]}).get("item", {})
+    return str(item.get("file", ""))
+
+
+def wait_player_file(player_id: int, needle: str, seconds: float = 15) -> str:
+    """Wait until the active player reports the expected media (Kodi switches
+    players asynchronously, so the previous channel can still be active right
+    after a Player.Open round trip)."""
+    deadline = time.monotonic() + seconds
+    file_url = player_file(player_id)
+    while needle not in file_url and time.monotonic() < deadline:
+        time.sleep(0.2)
+        file_url = player_file(player_id)
+    return file_url
+
+
 def player_speed(player_id: int) -> int:
     return rpc("Player.GetProperties", {"playerid": player_id, "properties": ["speed"]})["speed"]
 
@@ -251,9 +268,8 @@ def main() -> None:
     assert jellyfin_result["status"] == "playing", jellyfin_result
     assert jellyfin_result["playback"]["title"] == "星际穿越", jellyfin_result
     jellyfin_player = active_player()
+    stream_url = wait_player_file(jellyfin_player["playerid"], "/Videos/jf-movie-1/stream")
     assert player_speed(jellyfin_player["playerid"]) == 1
-    jellyfin_item = rpc("Player.GetItem", {"playerid": jellyfin_player["playerid"], "properties": ["file"]}).get("item", {})
-    stream_url = jellyfin_item.get("file", "")
     assert "/Videos/jf-movie-1/stream" in stream_url, stream_url
     # Kodi may normalize Player.GetItem's file URL to drop the query after opening; the
     # fake Jellyfin server rejects stream requests without api_key, so advancing playback

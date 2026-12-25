@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import tempfile
 import time
 import unittest
@@ -65,7 +66,7 @@ class LinuxTransportTests(LinuxGatewayTestCase):
         self.assertEqual(played["result"]["provider"], "local")
         self.assertEqual(played["result"]["status"], "playing")
         self.assertEqual(played["result"]["playback"]["title"], "流浪地球")
-        self.assertEqual(Path(self.kodi.kodi.playing).name, "流浪地球.mp4")
+        self.assertEqual(Path(self.kodi.kodi.playing or "").name, "流浪地球.mp4")
         observed = self.gateway.call("screen.observe", {"detail": "ui_text"})
         self.assertTrue(observed["ok"], observed)
         self.assertEqual(observed["result"]["current_app"]["app_id"], "kodi")
@@ -87,7 +88,7 @@ class LinuxTransportTests(LinuxGatewayTestCase):
         selected = self.gateway.call("media.search_play", {"query": "流浪", "selection_index": 2})
         self.assertTrue(selected["ok"], selected)
         self.assertEqual(selected["result"]["playback"]["title"], "流浪地球-预告")
-        self.assertEqual(Path(self.kodi.kodi.playing).name, "流浪地球-预告.mp4")
+        self.assertEqual(Path(self.kodi.kodi.playing or "").name, "流浪地球-预告.mp4")
 
     def test_search_autoplay_false_and_missing_selection_have_no_playback_side_effect(self) -> None:
         found = self.gateway.call("media.search_play", {"query": "流浪地球", "autoplay": False})
@@ -156,6 +157,133 @@ class LinuxTransportTests(LinuxGatewayTestCase):
         self.assertFalse(failed["ok"])
         self.assertEqual(failed["error"]["code"], "UNAVAILABLE")
         self.assertTrue(all(REQUIRED_AUDIT_FIELDS.issubset(record) for record in self.audit_records()))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class IptvPlaylistCacheTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="freetv-iptv-cache-")
+        self.iptv_dir = Path(self.temporary.name)
+        self.playlist = self.iptv_dir / "live.m3u"
+        self.kodi = FakeKodiServer()
+
+    def tearDown(self) -> None:
+        self.kodi.close()
+        self.temporary.cleanup()
+
+    def _transport(self) -> LinuxDeviceTransport:
+        return LinuxDeviceTransport(
+            self.kodi.url, self.iptv_dir, iptv_dir=self.iptv_dir, tts=TtsConfig(backend="none"),
+        )
+
+    def test_library_channels_expose_probe_latency(self) -> None:
+        self.playlist.write_text(
+            '#EXTM3U\n#EXTINF:-1 tvg-name="CGTN" group-title="新闻" probe-ms="1234",CGTN\n'
+            "https://cdn.example/cgtn.m3u8\n",
+            encoding="utf-8",
+        )
+        transport = self._transport()
+        library = transport.library()
+        self.assertEqual(library["channels"][0]["latency_ms"], 1234)
+        entries = transport._iptv_entries()
+        self.assertEqual(entries[0].latency_ms, 1234)
+
+    def test_iptv_entries_cache_reuses_and_invalidates_on_playlist_change(self) -> None:
+        self.playlist.write_text(
+            '#EXTM3U\n#EXTINF:-1 tvg-name="A" probe-ms="10",A\nhttps://cdn.example/a.m3u8\n',
+            encoding="utf-8",
+        )
+        transport = self._transport()
+        first = transport._iptv_entries()
+        self.assertEqual([entry.title for entry in first], ["A"])
+        # Unchanged playlist state serves the cached entries (same object contents).
+        second = transport._iptv_entries()
+        self.assertEqual([entry.title for entry in second], ["A"])
+        # Changing the playlist invalidates the cache by (mtime, size).
+        future = time.time() + 5
+        os.utime(self.playlist, (future, future))
+        self.playlist.write_text(
+            '#EXTM3U\n#EXTINF:-1 tvg-name="B" probe-ms="20",B\nhttps://cdn.example/b.m3u8\n',
+            encoding="utf-8",
+        )
+        third = transport._iptv_entries()
+        self.assertEqual([entry.title for entry in third], ["B"])
+        self.assertEqual(third[0].latency_ms, 20)
+
+
+class IptvSwitchLatencyTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory(prefix="freetv-iptv-switch-")
+        self.iptv_dir = Path(self.temporary.name)
+        self.kodi = FakeKodiServer()
+        self.playlist = self.iptv_dir / "live.m3u"
+        self.playlist.write_text(
+            '#EXTM3U\n#EXTINF:-1 tvg-name="CGTN" probe-ms="100",CGTN\nhttps://cdn.example/cgtn.m3u8\n',
+            encoding="utf-8",
+        )
+        self.transport = LinuxDeviceTransport(
+            self.kodi.url, self.iptv_dir, iptv_dir=self.iptv_dir, tts=TtsConfig(backend="none"),
+        )
+
+    def tearDown(self) -> None:
+        self.kodi.close()
+        self.temporary.cleanup()
+
+    def test_repeat_switch_to_same_channel_skips_player_open(self) -> None:
+        opens = []
+        original = self.kodi.kodi.handle
+
+        def counting(method, params):
+            if method == "Player.Open":
+                opens.append(params)
+            return original(method, params)
+
+        self.kodi.kodi.handle = counting
+        first = self.transport.search_play("CGTN", "iptv", None, True)
+        self.assertTrue(first["status"] == "playing", first)
+        self.assertEqual(len(opens), 1)
+        again = self.transport.search_play("CGTN", "iptv", None, True)
+        self.assertTrue(again["status"] == "playing", again)
+        self.assertEqual(len(opens), 1, "same channel must not trigger a second Player.Open")
+
+    def test_switch_to_other_channel_issues_player_open(self) -> None:
+        opens = []
+        original = self.kodi.kodi.handle
+
+        def counting(method, params):
+            if method == "Player.Open":
+                opens.append(params)
+            return original(method, params)
+
+        self.kodi.kodi.handle = counting
+        played = self.transport.search_play("CGTN", "iptv", None, True)
+        self.assertTrue(played["status"] == "playing", played)
+        self.kodi.kodi.playing = "https://cdn.example/other.m3u8"
+        switched = self.transport.search_play("CGTN", "iptv", None, True)
+        self.assertTrue(switched["status"] == "playing", switched)
+        self.assertEqual(len(opens), 2)
+
+    def test_slow_source_switch_gets_extra_startup_timeout(self) -> None:
+        self.playlist.write_text(
+            '#EXTM3U\n#EXTINF:-1 tvg-name="Slow" probe-ms="9000",Slow\n'
+            "https://cdn.example/slow.m3u8\n",
+            encoding="utf-8",
+        )
+        seen: list[float] = []
+        original = self.transport._wait_for_player
+
+        def spy(location, title, timeout=7.0):
+            seen.append(timeout)
+            return original(location, title, timeout)
+
+        self.transport._wait_for_player = spy
+        played = self.transport.search_play("Slow", "iptv", None, True)
+        self.assertTrue(played["status"] == "playing", played)
+        self.assertEqual(len(seen), 1)
+        self.assertAlmostEqual(seen[0], 17.0)
 
 
 if __name__ == "__main__":

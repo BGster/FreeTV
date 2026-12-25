@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -54,6 +55,7 @@ class _Entry:
     aliases: tuple[str, ...] = ()
     group: str = ""
     stream: str = ""
+    latency_ms: int = 0
 
 
 class LinuxDeviceTransport(DeviceTransport):
@@ -85,6 +87,9 @@ class LinuxDeviceTransport(DeviceTransport):
         base = Path(state_dir) if state_dir is not None else Path(tempfile.gettempdir()) / "freetv-state"
         self.tts_dir = base / "tts"
         self._request_id = 0
+        self._request_id_lock = threading.Lock()
+        # (playlist state key, parsed entries); invalidated when any playlist file changes
+        self._iptv_cache: tuple[tuple[tuple[Path, int, int], ...], list[_Entry]] | None = None
 
     @staticmethod
     def _unique_paths(paths: Sequence[Path]) -> list[Path]:
@@ -99,19 +104,21 @@ class LinuxDeviceTransport(DeviceTransport):
         return result
 
     def _rpc(self, method: str, params: dict[str, Any] | None = None) -> Any:
-        self._request_id += 1
+        with self._request_id_lock:
+            self._request_id += 1
+            request_id = self._request_id
         body = json.dumps({
-            "jsonrpc": "2.0", "id": self._request_id, "method": method, "params": params or {},
+            "jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {},
         }).encode()
-        request = urllib.request.Request(
+        request = urllib.request.Request(  # noqa: S310  # nosec B310
             self.kodi_url, data=body, headers={"Content-Type": "application/json"}, method="POST",
         )
         try:
-            with urllib.request.urlopen(request, timeout=3) as response:
+            with urllib.request.urlopen(request, timeout=3) as response:  # noqa: S310  # nosec B310
                 payload = json.loads(response.read())
         except (OSError, ValueError, urllib.error.URLError) as error:
             raise TransportError(f"Kodi JSON-RPC unavailable: {error}", "UNAVAILABLE") from error
-        if payload.get("id") != self._request_id or "error" in payload:
+        if payload.get("id") != request_id or "error" in payload:
             raise TransportError(f"Kodi JSON-RPC error: {payload.get('error', 'invalid response')}", "UNAVAILABLE")
         return payload.get("result")
 
@@ -149,10 +156,26 @@ class LinuxDeviceTransport(DeviceTransport):
                 files.extend(sorted(self.iptv_dir.glob(pattern)))
         return self._unique_paths(files)
 
+    @staticmethod
+    def _playlist_state(files: Sequence[Path]) -> tuple[tuple[Path, int, int], ...]:
+        state: list[tuple[Path, int, int]] = []
+        for path in files:
+            try:
+                stat = path.stat()
+            except OSError:
+                continue
+            state.append((path, stat.st_mtime_ns, stat.st_size))
+        return tuple(state)
+
     def _iptv_entries(self) -> list[_Entry]:
+        files = self._playlist_files()
+        state = self._playlist_state(files)
+        cached = self._iptv_cache
+        if cached is not None and cached[0] == state:
+            return list(cached[1])
         entries: list[_Entry] = []
         seen: set[tuple[str, str]] = set()
-        for channel in parse_m3u(self._playlist_files()):
+        for channel in parse_m3u(files):
             title = channel.title or channel.tvg_name or channel.url
             key = (title, channel.url)
             if key in seen:
@@ -163,9 +186,16 @@ class LinuxDeviceTransport(DeviceTransport):
             entries.append(_Entry(
                 "iptv", title, subtitle, channel.url, aliases,
                 group=channel.group or "未分组", stream=stream_type(channel.url),
+                latency_ms=channel.probe_ms,
             ))
-        entries.sort(key=lambda entry: (entry.title.casefold(), entry.location))
-        return entries
+        # Fastest-probed channels first so the console list mirrors the
+        # latency-sorted live.m3u; channels without a probe measurement go last.
+        entries.sort(key=lambda entry: (
+            entry.latency_ms <= 0, entry.latency_ms if entry.latency_ms > 0 else 0,
+            entry.title.casefold(), entry.location,
+        ))
+        self._iptv_cache = (state, entries)
+        return list(entries)
 
     def _jellyfin_entries(self, query: str, *, explicit: bool) -> list[_Entry]:
         client = self.jellyfin
@@ -224,6 +254,7 @@ class LinuxDeviceTransport(DeviceTransport):
                 {
                     "title": item.title, "name": item.title, "subtitle": item.subtitle,
                     "provider": item.provider, "group": item.group, "stream": item.stream,
+                    "latency_ms": item.latency_ms,
                 }
                 for item in channels[:500]
             ],
@@ -293,6 +324,28 @@ class LinuxDeviceTransport(DeviceTransport):
             return True
         return actual_file.split("?", 1)[0] == selected_location.split("?", 1)[0]
 
+    def _active_player_file(self) -> Any:
+        players = self._players()
+        if not players:
+            return None
+        item = self._rpc("Player.GetItem", {
+            "playerid": players[0]["playerid"], "properties": ["file"],
+        }).get("item", {})
+        return item.get("file")
+
+    def _wait_for_player(self, location: str, title: str, timeout: float = 7.0) -> list[dict[str, Any]]:
+        """Wait until Kodi reports `location` as the active player's media."""
+        deadline = time.monotonic() + timeout
+        while True:
+            players = self._players()
+            if players and self._same_media(location, self._active_player_file()):
+                return players
+            if time.monotonic() >= deadline:
+                if not players:
+                    raise TransportError("Kodi accepted the media but reported no active player", "UNAVAILABLE")
+                raise TransportError(f"Kodi did not switch to {title!r} in time", "TIMEOUT")
+            time.sleep(0.05)
+
     def search_play(
         self, query: str, provider: str, selection_index: int | None, autoplay: bool
     ) -> dict[str, Any]:
@@ -329,19 +382,15 @@ class LinuxDeviceTransport(DeviceTransport):
                 ],
             }
 
-        self._rpc("Player.Open", {"item": {"file": selected.location}})
-        players: list[dict[str, Any]] = []
-        for _ in range(40):
-            players = self._players()
-            if players:
-                item = self._rpc("Player.GetItem", {
-                    "playerid": players[0]["playerid"], "properties": ["file"],
-                }).get("item", {})
-                if self._same_media(selected.location, item.get("file")):
-                    break
-            time.sleep(0.1)
-        if not players:
-            raise TransportError("Kodi accepted the media but reported no active player", "UNAVAILABLE")
+        active_file = self._active_player_file()
+        if not self._same_media(selected.location, active_file):
+            # Direct Player.Open replaces the current stream; a Stop+Open round trip
+            # only adds teardown latency before the new stream starts.
+            self._rpc("Player.Open", {"item": {"file": selected.location}})
+        # Slow IPTV sources (high probe_ms) need extra startup time before Kodi
+        # reports the new stream; fast channels keep the original 7s deadline.
+        switch_timeout = max(7.0, min(25.0, selected.latency_ms / 1000.0 + 8.0))
+        players = self._wait_for_player(selected.location, selected.title, timeout=switch_timeout)
         return {
             "provider": selected.provider, "query": query, "status": "playing",
             "playback": self._playback(players[0], selected.title, prefer_title=True),

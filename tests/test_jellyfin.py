@@ -22,7 +22,8 @@ from tests.kodi_fake import FakeKodiServer
 
 ROOT = Path(__file__).resolve().parents[1]
 LINUX_MANIFEST = ROOT / "freetv" / "manifest.linux.json"
-TEST_API_KEY = "synthetic-jellyfin-secret-789"
+# Synthetic test-only credential for the local FakeJellyfinServer; never a real secret.
+TEST_API_KEY = "synthetic-jellyfin-secret-789"  # gitleaks:allow
 
 
 def free_port() -> int:

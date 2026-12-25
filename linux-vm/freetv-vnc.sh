@@ -15,8 +15,11 @@ if [[ ! -S "/tmp/.X11-unix/X${DISPLAY_NUM}" ]]; then
   exit 1
 fi
 
+# Low-latency screen polling: -wait/-defer control how long x11vnc waits before
+# sending screen updates (defaults 20/30ms batch changes into ~50ms frames).
+# 5/5 halves the perceived refresh lag at modest extra CPU on the small Xvfb.
 /usr/bin/x11vnc -display ":${DISPLAY_NUM}" -auth "$AUTH" -forever -shared -localhost \
-  -rfbport 5900 -noxdamage -quiet &
+  -rfbport 5900 -noxdamage -quiet -wait 5 -defer 5 &
 X11VNC_PID=$!
 
 /usr/bin/websockify --web=/usr/share/novnc 0.0.0.0:6080 127.0.0.1:5900 &

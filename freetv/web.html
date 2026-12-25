@@ -105,6 +105,8 @@ button { cursor: pointer; }
 }
 .state-pill.playing { border-color: rgba(72, 229, 138, .45); color: var(--ok); }
 .state-pill.paused { border-color: rgba(255, 184, 77, .45); color: var(--accent-2); }
+.state-pill.switching { border-color: rgba(96, 165, 250, .55); color: #7cb7ff; animation: switching-pulse 1.2s ease-in-out infinite; }
+@keyframes switching-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
 .panel {
   border: 1px solid var(--line); background: linear-gradient(180deg, var(--panel-2), var(--panel));
   border-radius: 16px; padding: 14px 16px;
@@ -165,6 +167,9 @@ button { cursor: pointer; }
   font-size: 10px; text-transform: uppercase; color: #b9d8ee; border: 1px solid #31506c;
   border-radius: 5px; padding: 2px 5px; background: #102033;
 }
+.stream-tag.latency-fast { color: #6ee7a0; border-color: rgba(72, 229, 138, .45); }
+.stream-tag.latency-mid { color: #ffcf6b; border-color: rgba(255, 184, 77, .45); }
+.stream-tag.latency-slow { color: #ff8f8f; border-color: rgba(255, 110, 110, .45); }
 .empty-hint { color: var(--muted); font-size: 12px; line-height: 1.6; padding: 10px; border: 1px dashed #2c4058; border-radius: 10px; }
 details { margin-top: 10px; }
 summary { cursor: pointer; color: var(--muted); font-size: 12px; }
@@ -439,7 +444,8 @@ function describe(result) {
 function updateNowPlaying(title, state, meta) {
   if (title) $("playingTitle").textContent = title;
   if (state) {
-    $("playingState").textContent = state === "playing" ? "PLAYING" : state === "paused" ? "PAUSED" : "IDLE";
+    const label = state === "playing" ? "PLAYING" : state === "paused" ? "PAUSED" : state === "switching" ? "SWITCHING…" : "IDLE";
+    $("playingState").textContent = label;
     $("playingState").className = "state-pill " + (state || "");
   }
   if (meta !== undefined) $("playingMeta").textContent = meta;
@@ -523,29 +529,38 @@ $("volumeUp").onclick = () => adjustVolume(5);
 
 async function playLibrary(item) {
   const title = item.title || item.name;
+  const provider = item.provider || "iptv";
+  // Optimistic feedback: highlight the channel and show a switching state before
+  // the API call resolves, so the UI reacts instantly while Kodi switches.
+  if (provider === "iptv") {
+    const index = channels.findIndex(channel => channel.title === title);
+    if (index >= 0) markActiveChannel(index);
+  }
+  $("currentChannel").textContent = title + " · 切换中…";
+  updateNowPlaying(title, "switching", "正在切换频道 " + title + " …");
   showResponse("小飞正在播放 " + title + "…");
   try {
     const result = await api("/api/tool", {
       tool: "media.search_play",
-      arguments: { query: title, provider: item.provider || "iptv", autoplay: true },
+      arguments: { query: title, provider, autoplay: true },
       session_id: sessionId
     });
     const itemResult = result.results && result.results[0];
     if (itemResult && itemResult.ok && itemResult.result && itemResult.result.status === "playing") {
       const playback = itemResult.result.playback || {};
-      $("currentChannel").textContent = title;
+      $("currentChannel").textContent = playback.title || title;
       updateNowPlaying(playback.title || title, playback.state || "playing",
-        (item.provider === "iptv" ? "真实 IPTV 直播 · " : "") + (item.group || "") +
+        (provider === "iptv" ? "真实 IPTV 直播 · " : "") + (item.group || "") +
         (item.stream ? " · " + item.stream.toUpperCase() : ""));
       logMessage("ai", "正在播放 " + (playback.title || title));
-      if (item.provider === "iptv") {
-        const index = channels.findIndex(channel => channel.title === title);
-        if (index >= 0) markActiveChannel(index);
-      }
     } else {
+      $("currentChannel").textContent = title;
+      updateNowPlaying("", "idle", "切换失败");
       showResponse(describe(result));
     }
   } catch (error) {
+    $("currentChannel").textContent = title;
+    updateNowPlaying("", "idle", "连接失败");
     showResponse("连接失败：" + error.message);
   }
   await refresh(false);
@@ -601,7 +616,12 @@ function renderChannels(items) {
     info.appendChild(group);
     const tag = document.createElement("span");
     tag.className = "stream-tag";
-    tag.textContent = (item.stream || "http").toUpperCase();
+    const latency = Number(item.latency_ms || 0);
+    tag.textContent = latency > 0 ? latency + "ms" : (item.stream || "http").toUpperCase();
+    if (latency > 0) {
+      tag.title = "探活起播延迟 " + latency + "ms";
+      tag.classList.add(latency <= 1500 ? "latency-fast" : latency <= 4000 ? "latency-mid" : "latency-slow");
+    }
     button.appendChild(number);
     button.appendChild(info);
     button.appendChild(tag);

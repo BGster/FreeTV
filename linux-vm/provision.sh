@@ -49,6 +49,27 @@ XML
   chown freetv:freetv "$STATE/.kodi/userdata/guisettings.xml"
 fi
 
+# Low-latency live IPTV startup: fail fast on dead connections and keep the
+# prebuffer small so channel switches render quickly. Written once so a local
+# override in the VM survives reprovisioning.
+if [[ ! -f "$STATE/.kodi/userdata/advancedsettings.xml" ]]; then
+  cat >"$STATE/.kodi/userdata/advancedsettings.xml" <<'XML'
+<advancedsettings>
+  <network>
+    <curlclienttimeout>5</curlclienttimeout>
+    <curllowspeedtime>5</curllowspeedtime>
+    <curlretries>1</curlretries>
+  </network>
+  <cache>
+    <buffermode>1</buffermode>
+    <memorysize>20971520</memorysize>
+    <readfactor>2.0</readfactor>
+  </cache>
+</advancedsettings>
+XML
+  chown freetv:freetv "$STATE/.kodi/userdata/advancedsettings.xml"
+fi
+
 make_media() {
   local title=$1 frequency=$2 file="$STATE/media/$1.mp4"
   if [[ ! -s $file ]]; then
@@ -109,7 +130,8 @@ if [[ "${FREETV_SKIP_IPTV_SYNC:-0}" != "1" ]]; then
   echo "[provision] syncing live IPTV channels into $STATE/iptv/live.m3u"
   if ! sudo -u freetv /opt/freetv/bin/freetv iptv-sync \
       --max-channels "${FREETV_IPTV_MAX_CHANNELS:-15}" \
-      --timeout "${FREETV_IPTV_TIMEOUT:-6}"; then
+      --timeout "${FREETV_IPTV_TIMEOUT:-6}" \
+      --max-probe-ms "${FREETV_IPTV_MAX_PROBE_MS:-4000}"; then
     echo "[provision] WARN: no playable IPTV channels found yet; retry with /opt/freetv/bin/freetv iptv-sync or configure a custom M3U" >&2
   fi
 fi

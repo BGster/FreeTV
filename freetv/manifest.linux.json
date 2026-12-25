@@ -85,7 +85,7 @@
         "media.play"
       ],
       "confirmation": "auto",
-      "timeout_ms": 8000,
+      "timeout_ms": 30000,
       "idempotent": true,
       "cost": {
         "cpu_ms": 100,
