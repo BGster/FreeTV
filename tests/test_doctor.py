@@ -77,10 +77,16 @@ class DoctorTests(unittest.TestCase):
         self.assertTrue(report["ok"], report)
         by_name = {check["name"]: check for check in report["checks"]}
         self.assertEqual(
-            set(by_name), {"kodi", "web", "jellyfin", "tts", "asr", "fcitx5", "systemd"}
+            set(by_name),
+            {"kodi", "web", "jellyfin", "tts", "asr", "fcitx5", "systemd", "orca", "pi", "magpie", "mcp_server"},
         )
         for name in ("kodi", "web", "jellyfin", "tts", "asr", "fcitx5", "systemd"):
             self.assertEqual(by_name[name]["status"], "ok", by_name[name])
+        for name in ("orca", "pi", "magpie"):
+            self.assertEqual(by_name[name]["status"], "warn", by_name[name])
+            self.assertFalse(by_name[name]["available"])
+        self.assertEqual(by_name["mcp_server"]["status"], "ok", by_name["mcp_server"])
+        self.assertGreater(by_name["mcp_server"]["tool_count"], 0)
         self.assertTrue(by_name["fcitx5"]["installed"])
         self.assertEqual(by_name["fcitx5"]["version"], "fcitx5 5.1.7")
         self.assertIn("planner=scripted", by_name["web"]["detail"])
@@ -180,7 +186,7 @@ class DoctorTests(unittest.TestCase):
             report = json.loads(result.stdout)
             self.assertFalse(report["ok"])
             names = {check["name"] for check in report["checks"]}
-            self.assertEqual(names, {"kodi", "web", "jellyfin", "tts", "asr", "fcitx5", "systemd"})
+            self.assertEqual(names, {"kodi", "web", "jellyfin", "tts", "asr", "fcitx5", "systemd", "orca", "pi", "magpie", "mcp_server"})
             by_name = {check["name"]: check for check in report["checks"]}
             self.assertEqual(by_name["kodi"]["status"], "fail")
             self.assertEqual(by_name["web"]["status"], "fail")

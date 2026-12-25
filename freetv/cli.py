@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from .adb import AdbIntentTransport
+from .agent_runtime import AgentRuntime
 from .audit import AuditLog
 from .confirmations import ConfirmationError, ConfirmationStore
 from .errors import user_message_for_error
@@ -41,11 +42,12 @@ def _env_paths(name: str) -> list[Path]:
 
 
 def _planner_options(command: argparse.ArgumentParser) -> None:
-    command.add_argument("--planner", choices=["scripted", "orca"], default=os.environ.get("FREETV_PLANNER", "scripted"))
+    default = os.environ.get("FREETV_PLANNER") or os.environ.get("FREETV_AGENT_BACKEND") or "scripted"
+    command.add_argument("--planner", choices=["scripted", "orca", "auto", "pi", "magpie", "rules"], default=default)
     command.add_argument("--orca-command", default=os.environ.get("FREETV_ORCA_COMMAND", "opencode"), help="Orca/OpenCode executable and optional global arguments")
     command.add_argument("--orca-model", default=os.environ.get("FREETV_ORCA_MODEL") or None, help="optional Orca/OpenCode model id")
-    command.add_argument("--planner-timeout", type=float, default=float(os.environ.get("FREETV_PLANNER_TIMEOUT", "15")), help="Orca runner timeout in seconds")
-    command.add_argument("--no-planner-fallback", dest="planner_fallback", action="store_false", default=_env_bool("FREETV_PLANNER_FALLBACK"), help="disable fallback to scripted when Orca is unavailable")
+    command.add_argument("--planner-timeout", type=float, default=float(os.environ.get("FREETV_PLANNER_TIMEOUT", "15")), help="agent planner timeout in seconds")
+    command.add_argument("--no-planner-fallback", dest="planner_fallback", action="store_false", default=_env_bool("FREETV_PLANNER_FALLBACK"), help="disable fallback to rules when the agent backend is unavailable")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -157,17 +159,24 @@ def _gateway(options: argparse.Namespace) -> ToolGateway:
 
 def _planner(options: argparse.Namespace) -> Any:
     scripted = LinuxScriptedPlanner() if options.backend == "linux" else ScriptedPlanner()
-    if getattr(options, "planner", "scripted") != "orca":
+    mode = getattr(options, "planner", "scripted")
+    if mode == "scripted":
         return scripted
-    return OrcaPlanner(
-        options.state_dir, command=options.orca_command, model=options.orca_model,
-        timeout_s=options.planner_timeout, fallback_to_scripted=options.planner_fallback,
-        scripted=scripted, manifest=_manifest(options), backend=options.backend,
+    if mode == "orca":
+        return OrcaPlanner(
+            options.state_dir, command=options.orca_command, model=options.orca_model,
+            timeout_s=options.planner_timeout, fallback_to_scripted=options.planner_fallback,
+            scripted=scripted, manifest=_manifest(options), backend=options.backend,
+        )
+    return AgentRuntime(
+        options.state_dir, scripted=scripted, manifest=_manifest(options),
+        backend=options.backend, timeout_s=options.planner_timeout,
+        fallback_to_scripted=options.planner_fallback, initial_backend=mode,
     )
 
 
 def _planner_timeout(options: argparse.Namespace) -> float:
-    if getattr(options, "planner", "scripted") == "orca":
+    if getattr(options, "planner", "scripted") != "scripted":
         return options.planner_timeout + 1
     return PLANNER_TIMEOUT_SECONDS
 

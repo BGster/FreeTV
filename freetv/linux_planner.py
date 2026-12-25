@@ -8,6 +8,7 @@ from typing import Any
 _WAKE = re.compile(r"^\s*小飞\s*[,，、:：]?\s*")
 _SEARCH = re.compile(r"(?:打开|启动)\s*kodi\s*(?:搜索|搜)\s*(?P<query>.+)$", re.IGNORECASE)
 _OPEN = re.compile(r"(?:打开|启动)\s*kodi\s*$", re.IGNORECASE)
+_SWITCH = re.compile(r"(?:换到|换台到|切换到|切到)\s*(?P<query>.+)$")
 _PLAY = re.compile(r"(?:播放|搜索|搜|打开)\s*(?P<query>.+)$")
 _VOLUME = re.compile(r"(?:把)?音量(?:调到|设为|设置为|调整为)?\s*(?P<volume>\d{1,3})\s*%?")
 _ORDINAL = re.compile(
@@ -31,16 +32,19 @@ def _ordinal_value(token: str) -> int | None:
 
 
 class LinuxScriptedPlanner:
-    def _media(self, query: str, provider: str = "local") -> dict[str, Any]:
+    def _media(self, query: str, provider: str = "local", selection_index: int | None = None) -> dict[str, Any]:
         query = query.strip(" \t。！？!?")
         if not query:
             return {"calls": [], "kind": "message", "message": "请告诉我要搜索的媒体或频道。"}
         if len(query) > 80:
             return {"calls": [], "kind": "message", "message": "媒体名称不能超过 80 个字符。"}
+        arguments: dict[str, Any] = {"query": query, "provider": provider, "autoplay": True}
+        if selection_index is not None:
+            arguments["selection_index"] = selection_index
         return {
             "calls": [
                 {"tool": "app.launch", "arguments": {"app_id": "kodi", "route": "search"}},
-                {"tool": "media.search_play", "arguments": {"query": query, "provider": provider, "autoplay": True}},
+                {"tool": "media.search_play", "arguments": arguments},
             ],
             "kind": "media",
         }
@@ -71,6 +75,9 @@ class LinuxScriptedPlanner:
                 "calls": [{"tool": "app.launch", "arguments": {"app_id": "kodi", "route": "home"}}],
                 "kind": "launch",
             }
+        match = _SWITCH.search(normalized)
+        if match:
+            return self._media(match.group("query"), "auto", selection_index=1)
         match = _PLAY.search(normalized)
         if match:
             return self._media(match.group("query"), "auto")

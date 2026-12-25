@@ -109,10 +109,14 @@ FREETV_JELLYFIN_API_KEY=$JELLYFIN_KEY
 FREETV_ASR_BACKEND=command
 FREETV_ASR_COMMAND="python3 /tmp/freetv/tests/fake_asr.py"
 FREETV_TTS_BACKEND=auto
+FREETV_AGENT_BACKEND=auto
 EOF
   unset JELLYFIN_KEY
   chown root:freetv /etc/freetv/freetv.env
   chmod 0640 /etc/freetv/freetv.env
+fi
+if ! grep -q '^FREETV_AGENT_BACKEND=' /etc/freetv/freetv.env; then
+  echo 'FREETV_AGENT_BACKEND=auto' >>/etc/freetv/freetv.env
 fi
 
 if [[ -x "$REPO/scripts/install-fcitx5-voice-input.sh" ]]; then
@@ -123,6 +127,17 @@ if [[ -x "$REPO/scripts/install-fcitx5-voice-input.sh" ]]; then
     3) echo "[provision] fcitx5-voice-input: plugin package unavailable upstream; config skeleton written, see manual build steps above" ;;
     *) echo "[provision] WARN: fcitx5-voice-input setup exited $VOICEINPUT_RC" >&2 ;;
   esac
+fi
+if [[ -x "$REPO/scripts/install-agent-runtimes.sh" ]]; then
+  AGENT_RC=0
+  AGENT_ARGS=(--state-dir "$STATE" --user freetv)
+  if [[ "${FREETV_INSTALL_AGENT_RUNTIMES:-0}" == "1" ]]; then
+    AGENT_ARGS+=(--install)
+  fi
+  bash "$REPO/scripts/install-agent-runtimes.sh" "${AGENT_ARGS[@]}" || AGENT_RC=$?
+  if [[ "$AGENT_RC" != "0" ]]; then
+    echo "[provision] WARN: agent runtime probe exited $AGENT_RC (FreeTV keeps the rules fallback)" >&2
+  fi
 fi
 systemctl daemon-reload
 

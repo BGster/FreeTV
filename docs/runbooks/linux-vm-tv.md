@@ -279,3 +279,26 @@ limactl shell --workdir /tmp freetv-linux -- journalctl -u freetv-kodi -n 100 --
 ## 7. 已知限制与下一步
 
 当前已支持 noVNC 实时 TV 画面、一体化 Web 控制台（实体感遥控器 + 真实 IPTV 频道列表 + AI 助手）、本地媒体库（多目录递归）、真实网络 IPTV 同步/探活、Jellyfin 薄适配、多轮候选选择、可选 Orca Planner、按需 WAV 离线语音（命令式 ASR + espeak-ng/命令式 TTS）、Fcitx5 豆包语音输入（桌面/Web 文本直输）与 `freetv doctor` 健康诊断。公网 IPTV 可用性依赖 iptv-org 上游与 VM 网络，部分源存在地理封锁、限时或临时失效，刷新会重新探活；noVNC 为无认证 loopback 服务，不要暴露到 LAN/公网。语音没有常驻 KWS/唤醒词监听，WAV command ASR 仍是离线占位/兜底链路；Fcitx5 链路依赖用户火山引擎账号额度与公网，上游暂无 arm64 预编译包（VM 需源码编译插件），headless VM 无麦克风桌面会话无法验证真实语音上屏；Jellyfin 仅覆盖搜索、列表和直链播放；仍没有在线影视搜索、账号体系、GPU 硬解或真实硬件适配。建议下一步在真实 Linux TV 硬件上验证硬解、音频输出、物理遥控器与长时间直播稳定性。
+
+## 8. 智能体组件（Agent Runtime：Orca / Pi Agent / Magpie / Rules）
+
+- 后端选择：`FREETV_AGENT_BACKEND=auto|orca|pi|magpie|rules`（写入 `/etc/freetv/freetv.env`），或在 Web 控制台 AI 助手区域直接用下拉框切换；切换即时生效并持久化到 `/var/lib/freetv/state/agent-config.json`。
+- 自动优先级 `orca > pi > magpie > rules`；任一后端未安装、缺少凭据、超时或返回非法协议时自动降级到 `rules`，响应与 `/api/status` 会给出 `requested` / `used` / `fallback_reason`。`rules` 永远可用，保证电视控制不中断。
+- 状态 API：
+
+```bash
+curl -s http://127.0.0.1:8765/api/agent/status | python3 -m json.tool
+curl -s -X POST http://127.0.0.1:8765/api/agent/backend -H 'Content-Type: application/json' -d '{"backend":"auto"}'
+```
+
+- 诊断与探测：
+
+```bash
+limactl shell --workdir /tmp freetv-linux -- /opt/freetv/bin/freetv doctor --json
+limactl shell --workdir /tmp freetv-linux -- sudo -u freetv env PYTHONPATH=/tmp/freetv bash /tmp/freetv/scripts/install-agent-runtimes.sh --probe --state-dir /var/lib/freetv/state
+```
+
+- Pi Agent：需要 Node.js >= 22.19 与 Pi 登录态/`FREETV_PI_MODEL`+`FREETV_PI_API_KEY`（或 `~/.pi/agent/auth.json`）。安装：`curl -fsSL https://pi.dev/install.sh | sh` 或 `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`。FreeTV 使用隔离的 `--agent-dir` 与 `--mcp-config` 把 FreeTV MCP 只读工具注入 Pi。
+- Orca CLI：默认 runner 为 `opencode`（`FREETV_ORCA_COMMAND`），可用 `FREETV_ORCA_CLI` 指定 `orca` CLI；VM 内无二者时状态显示不可用与指引，`--planner orca` 兼容旧用法。
+- Magpie：安装 `curl -fsSL https://usemagpie.ai/install.sh | sh` 并启动本地网关（默认 `http://127.0.0.1:3425/v1`），配置 `FREETV_MAGPIE_GATEWAY` / `FREETV_MAGPIE_MODEL` / `FREETV_MAGPIE_API_KEY`（或网关键 `MAGPIE_GATEWAY_KEY`）；也可用 `FREETV_MAGPIE_COMMAND` 指定自定义 CLI 适配器。
+- `provision.sh` 默认仅探测并打印安装指引；设置 `FREETV_INSTALL_AGENT_RUNTIMES=1` 可尝试安装 Pi（需 Node >= 22.19），再加 `--with-magpie`/`FREETV_INSTALL_MAGPIE=1` 可尝试安装 Magpie，失败不阻塞部署。
