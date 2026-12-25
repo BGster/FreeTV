@@ -36,7 +36,7 @@ FreeTV Linux VM 控制台（`http://127.0.0.1:8090`）需要从「按键堆砌�
 ## 证据与 commit
 
 - 分支：`BGster/linux-controllers-ux`（基线 `develop` `c6d275f`）
-- 实现 commit：`__COMMIT__`（详见 `git log`）
+- 实现 commit：`b129164`（`feat(web): redesign G9N9N remote and add Xbox/Switch/PS gamepad UX`）
 - 宿主机单测：`python3 -m unittest discover -s tests` → **174 tests OK**（含新增 `tests/test_controllers_ux.py` 9 tests）。
 - 静态检查：`python3 -m py_compile freetv/web.py freetv/gaming.py tests/test_controllers_ux.py` 通过；`node --check` 三个 JS 模块通过；`git diff --check` 通过。
 - Lima VM（`freetv-linux`）实测：
