@@ -2,6 +2,14 @@
 
 按时间倒序记录全局决策与流程变更。
 
+## 2026-12-25 · Linux 默认底座维持 Ubuntu 24.04 LTS，不切 Arch
+
+- **决定**：FreeTV 的 Linux VM 与后续真实硬件默认底座保持 Ubuntu 24.04 LTS（Debian 系），不改为 Arch Linux。`fcitx5-voice-input` 等仅存于 AUR 的上游插件通过源码编译或自建预编译包接入，不因单个插件更换发行版底座。
+- **理由**：电视盒子优先要求长期稳定与免维护（5 年 LTS 周期、Kodi/音视频栈/systemd 行为稳定）；面向树莓派、Armbian、迷你主机、旧手机等 ARM 硬件移植时 Debian/Ubuntu 的官方镜像与驱动支持更广；Arch 的 AUR 优势可在 Ubuntu 侧用一次编译/打包补齐。
+- **否决方案**：把 Arch 作为默认底座（滚动更新维护成本高、ARM 硬件支持面窄）；为每个新插件切换发行版（破坏系统一致性）。仅保留「用户在 x86 迷你主机个人折腾」时可选 Arch 的非默认路径。
+
+---
+
 ## 2026-12-25 · 语音输入改走 Fcitx5 + 火山引擎豆包流式 ASR，不自部署本地 ASR 模型
 
 - **决定**：不再引入 sherpa-onnx / whisper.cpp 模型权重；Linux 桌面与 Web 场景的语音输入改用 `fcitx5-voice-input` 插件 + 火山引擎豆包流式 ASR（识别结果直接上屏到当前输入框）。Web Remote 增加「语音文本直输」区，支持 Enter 手动发送与可选自动提交 `/api/command`。现有 `freetv voice --wav` / `POST /api/voice` 的 WAV command ASR 保留为离线兜底与验收链路，两条链路共用 Planner/Gateway/Policy/Audit。
