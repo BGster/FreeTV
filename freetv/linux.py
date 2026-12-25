@@ -110,7 +110,7 @@ class LinuxDeviceTransport(DeviceTransport):
         body = json.dumps({
             "jsonrpc": "2.0", "id": request_id, "method": method, "params": params or {},
         }).encode()
-        request = urllib.request.Request(
+        request = urllib.request.Request(  # noqa: S310  # nosec B310
             self.kodi_url, data=body, headers={"Content-Type": "application/json"}, method="POST",
         )
         try:
