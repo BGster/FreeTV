@@ -266,6 +266,25 @@ class IptvSwitchLatencyTests(unittest.TestCase):
         self.assertTrue(switched["status"] == "playing", switched)
         self.assertEqual(len(opens), 2)
 
+    def test_slow_source_switch_gets_extra_startup_timeout(self) -> None:
+        self.playlist.write_text(
+            '#EXTM3U\n#EXTINF:-1 tvg-name="Slow" probe-ms="9000",Slow\n'
+            "https://cdn.example/slow.m3u8\n",
+            encoding="utf-8",
+        )
+        seen: list[float] = []
+        original = self.transport._wait_for_player
+
+        def spy(location, title, timeout=7.0):
+            seen.append(timeout)
+            return original(location, title, timeout)
+
+        self.transport._wait_for_player = spy
+        played = self.transport.search_play("Slow", "iptv", None, True)
+        self.assertTrue(played["status"] == "playing", played)
+        self.assertEqual(len(seen), 1)
+        self.assertAlmostEqual(seen[0], 14.0)
+
 
 if __name__ == "__main__":
     unittest.main()
