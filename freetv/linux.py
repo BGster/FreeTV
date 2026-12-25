@@ -188,7 +188,12 @@ class LinuxDeviceTransport(DeviceTransport):
                 group=channel.group or "未分组", stream=stream_type(channel.url),
                 latency_ms=channel.probe_ms,
             ))
-        entries.sort(key=lambda entry: (entry.title.casefold(), entry.location))
+        # Fastest-probed channels first so the console list mirrors the
+        # latency-sorted live.m3u; channels without a probe measurement go last.
+        entries.sort(key=lambda entry: (
+            entry.latency_ms <= 0, entry.latency_ms if entry.latency_ms > 0 else 0,
+            entry.title.casefold(), entry.location,
+        ))
         self._iptv_cache = (state, entries)
         return list(entries)
 
