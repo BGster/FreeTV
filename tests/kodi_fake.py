@@ -18,6 +18,8 @@ class KodiState:
         self.notifications: list[dict[str, Any]] = []
         self.windows: list[str] = []
         self.actions: list[str] = []
+        self.inputs: list[str] = []
+        self.seeked_to: int | None = None
         self.fail_methods: set[str] = set()
         self.lock = threading.Lock()
 
@@ -39,6 +41,10 @@ class KodiState:
             if method == "Application.SetVolume":
                 self.volume = params["volume"]
                 return self.volume
+            if method == "Application.SetMute":
+                mute = params.get("mute", "toggle")
+                self.muted = (not self.muted) if mute == "toggle" else bool(mute)
+                return self.muted
             if method == "GUI.ActivateWindow":
                 self.windows.append(params["window"])
                 return "OK"
@@ -50,13 +56,35 @@ class KodiState:
                 self.speed = 1
                 self.started_at = time.monotonic()
                 return "OK"
+            if method == "Player.Stop":
+                if not self.playing:
+                    raise RuntimeError("no active player")
+                self.playing = None
+                self.speed = 0
+                return "OK"
+            if method == "Player.Seek":
+                target = params["value"]["time"]
+                seconds = (target.get("hours", 0) * 3600 + target.get("minutes", 0) * 60
+                           + target.get("seconds", 0))
+                self.seeked_to = seconds
+                self.started_at = time.monotonic() - seconds
+                return "OK"
+            if method in {
+                "Input.Up", "Input.Down", "Input.Left", "Input.Right",
+                "Input.Select", "Input.Back", "Input.Home",
+                "Input.ContextMenu", "Input.Info",
+            }:
+                self.inputs.append(method)
+                return "OK"
             if method == "Player.GetActivePlayers":
                 return [{"playerid": 1, "type": "video"}] if self.playing else []
             if method == "Player.GetProperties":
                 seconds = self.position()
+                total = 3600
                 return {
                     "speed": self.speed if self.playing else 0,
                     "time": {"hours": seconds // 3600, "minutes": seconds // 60 % 60, "seconds": seconds % 60, "milliseconds": 0},
+                    "totaltime": {"hours": total // 3600, "minutes": total // 60 % 60, "seconds": total % 60, "milliseconds": 0},
                 }
             if method == "Player.GetItem":
                 return {"item": {"label": Path(self.playing or "").stem, "file": self.playing, "type": "movie"}}
@@ -70,7 +98,13 @@ class KodiState:
             raise ValueError(f"unsupported fake Kodi method: {method}")
 
 
+class KodiHTTPServer(ThreadingHTTPServer):
+    kodi: KodiState
+
+
 class KodiRequestHandler(BaseHTTPRequestHandler):
+    server: KodiHTTPServer
+
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
         request = json.loads(self.rfile.read(length))
@@ -93,14 +127,14 @@ class KodiRequestHandler(BaseHTTPRequestHandler):
 class FakeKodiServer:
     def __init__(self) -> None:
         self.kodi = KodiState()
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), KodiRequestHandler)
+        self.server = KodiHTTPServer(("127.0.0.1", 0), KodiRequestHandler)
         self.server.kodi = self.kodi
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
 
     @property
     def url(self) -> str:
-        host, port = self.server.server_address
+        host, port = self.server.server_address[:2]
         return f"http://{host}:{port}/jsonrpc"
 
     def close(self) -> None:

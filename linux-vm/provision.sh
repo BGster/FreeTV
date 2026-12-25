@@ -11,7 +11,7 @@ export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends \
   alsa-utils ca-certificates curl dbus-x11 espeak-ng ffmpeg kodi libgl1-mesa-dri mpv \
-  python3 xauth xvfb
+  novnc python3 websockify x11vnc xauth xvfb
 if apt-cache show kodi-webinterface-chorus2 >/dev/null 2>&1; then
   apt-get install -y --no-install-recommends kodi-webinterface-chorus2
 fi
@@ -23,8 +23,10 @@ if ! id freetv >/dev/null 2>&1; then
   useradd --system --home-dir "$STATE" --create-home --shell /usr/sbin/nologin freetv
 fi
 mkdir -p "$STATE/media" "$STATE/state" "$STATE/iptv" "$STATE/.kodi/userdata"
-install -m 0644 "$REPO/linux-vm/freetv-sample.m3u" "$STATE/iptv/sample.m3u"
+rm -f "$STATE/iptv/sample.m3u"
+touch "$STATE/state/Xauthority"
 chown -R freetv:freetv "$STATE"
+chmod 0600 "$STATE/state/Xauthority"
 
 if [[ ! -f "$STATE/.asoundrc" ]]; then
   printf 'pcm.!default { type null }\nctl.!default { type null }\n' >"$STATE/.asoundrc"
@@ -63,6 +65,8 @@ make_media 星际穿越 659
 
 install -m 0644 "$REPO/linux-vm/freetv-kodi.service" /etc/systemd/system/freetv-kodi.service
 install -m 0644 "$REPO/linux-vm/freetv-web.service" /etc/systemd/system/freetv-web.service
+install -m 0644 "$REPO/linux-vm/freetv-vnc.service" /etc/systemd/system/freetv-vnc.service
+install -m 0755 "$REPO/linux-vm/freetv-vnc.sh" /usr/local/bin/freetv-vnc
 install -d /opt/freetv/bin
 cat >/opt/freetv/bin/freetv <<'EOF'
 #!/bin/sh
@@ -100,3 +104,12 @@ if [[ -x "$REPO/scripts/install-fcitx5-voice-input.sh" ]]; then
   esac
 fi
 systemctl daemon-reload
+
+if [[ "${FREETV_SKIP_IPTV_SYNC:-0}" != "1" ]]; then
+  echo "[provision] syncing live IPTV channels into $STATE/iptv/live.m3u"
+  if ! sudo -u freetv /opt/freetv/bin/freetv iptv-sync \
+      --max-channels "${FREETV_IPTV_MAX_CHANNELS:-15}" \
+      --timeout "${FREETV_IPTV_TIMEOUT:-6}"; then
+    echo "[provision] WARN: no playable IPTV channels found yet; retry with /opt/freetv/bin/freetv iptv-sync or configure a custom M3U" >&2
+  fi
+fi

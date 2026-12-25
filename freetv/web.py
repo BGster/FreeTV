@@ -12,10 +12,12 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qs, urlsplit
 
+from . import iptv_sync
 from .errors import user_message_for_error
 from .gateway import ToolGateway
 from .linux_planner import LinuxScriptedPlanner
 from .session import Stage0Session
+from .transport import TransportError
 from .voice import MAX_WAV_BYTES, VoiceError, VoicePipeline
 
 
@@ -23,6 +25,7 @@ class WebRemote:
     def __init__(
         self, gateway: ToolGateway, audit_path: Path,
         planner: Any | None = None, planner_timeout_s: float = 15,
+        sync_fn: Any | None = None,
     ) -> None:
         self.session = Stage0Session(
             gateway, audit_path.parent,
@@ -31,6 +34,7 @@ class WebRemote:
         self.audit_path = audit_path
         self.history: deque[dict[str, Any]] = deque(maxlen=30)
         self.lock = threading.Lock()
+        self.sync_fn = sync_fn or iptv_sync.sync_iptv
 
     def command(self, text: Any, session_id: Any = "web") -> dict[str, Any]:
         if not isinstance(text, str) or not text.strip() or len(text) > 500:
@@ -60,6 +64,46 @@ class WebRemote:
                 self.history.append(result)
         return result
 
+    def remote_action(self, action: Any, session_id: Any = "web", *, step: Any = 10) -> dict[str, Any]:
+        if not isinstance(action, str) or not action.strip() or len(action) > 40:
+            raise ValueError("action must be a non-empty string of at most 40 characters")
+        if not isinstance(session_id, str) or not session_id or len(session_id) > 100:
+            raise ValueError("invalid session_id")
+        if not isinstance(step, int) or isinstance(step, bool) or step < 1 or step > 120:
+            raise ValueError("step must be an integer between 1 and 120")
+        transport = self.session.gateway.transport
+        controller = getattr(transport, "remote_control", None)
+        if not callable(controller):
+            raise ValueError("remote control is not supported by this backend")
+        with self.lock:
+            output = controller(action.strip().lower(), step=step)
+        return {"ok": True, "action": action.strip().lower(), "remote": output}
+
+    def iptv_sync(
+        self, *, max_channels: Any = 15, timeout: Any = 6.0,
+        source_urls: Any = None, session_id: Any = "web",
+    ) -> dict[str, Any]:
+        if not isinstance(max_channels, int) or isinstance(max_channels, bool) or not 1 <= max_channels <= 30:
+            raise ValueError("max_channels must be an integer between 1 and 30")
+        if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or not 1 <= float(timeout) <= 30:
+            raise ValueError("timeout must be between 1 and 30 seconds")
+        if source_urls is not None:
+            if not isinstance(source_urls, list) or not all(isinstance(item, str) for item in source_urls):
+                raise ValueError("source_urls must be an array of strings")
+            source_urls = [item.strip() for item in source_urls if item.strip()]
+            if not source_urls:
+                source_urls = None
+        if not isinstance(session_id, str) or not session_id or len(session_id) > 100:
+            raise ValueError("invalid session_id")
+        transport = self.session.gateway.transport
+        iptv_dir = getattr(transport, "iptv_dir", None)
+        output = Path(iptv_dir) / "live.m3u" if iptv_dir is not None else iptv_sync.DEFAULT_OUTPUT
+        with self.lock:
+            result = self.sync_fn(
+                output, source_urls=source_urls, max_channels=max_channels, timeout=float(timeout),
+            )
+        return result
+
     def voice(self, wav: bytes | bytearray, session_id: Any = "web-voice") -> dict[str, Any]:
         if not isinstance(session_id, str) or not session_id or len(session_id) > 100:
             raise ValueError("invalid session_id")
@@ -87,6 +131,7 @@ class WebRemote:
             "media": items.get("media", []),
             "channels": items.get("channels", []),
             "jellyfin": items.get("jellyfin", []),
+            "iptv": items.get("iptv", {}),
         }
 
     def audit(self, limit: int) -> list[dict[str, Any]]:
@@ -227,12 +272,26 @@ class RemoteHandler(BaseHTTPRequestHandler):
                 result = self.remote.call(
                     payload.get("tool"), payload.get("arguments"), payload.get("session_id", "web")
                 )
+            elif path.path == "/api/remote":
+                result = self.remote.remote_action(
+                    payload.get("action"), payload.get("session_id", "web"),
+                    step=payload.get("step", 10),
+                )
+            elif path.path == "/api/iptv/sync":
+                result = self.remote.iptv_sync(
+                    max_channels=payload.get("max_channels", 15),
+                    timeout=payload.get("timeout", 6),
+                    source_urls=payload.get("source_urls"),
+                    session_id=payload.get("session_id", "web"),
+                )
             else:
                 self._error("not found", 404)
                 return
             self._json(result)
         except ValueError as error:
             self._error(str(error))
+        except TransportError as error:
+            self._json({"ok": False, "error": {"code": error.code, "message": str(error)}}, 503)
 
     def log_message(self, format: str, *args: Any) -> None:
         pass

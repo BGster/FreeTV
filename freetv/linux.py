@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .iptv_sync import stream_type
 from .jellyfin import JellyfinClient, JellyfinItem, JellyfinUnavailable
 from .m3u import parse_m3u
 from .transport import DeviceTransport, TransportError
@@ -23,6 +24,25 @@ from .voice import TtsConfig, safe_artifact_name, synthesize_speech
 _MEDIA_SUFFIXES = {".avi", ".flac", ".m4a", ".mkv", ".mov", ".mp3", ".mp4", ".webm"}
 _DEFAULT_MEDIA_DIR = Path("/var/lib/freetv/media")
 _DEFAULT_IPTV_DIR = Path("/var/lib/freetv/iptv")
+_REMOTE_INPUTS = {
+    "up": "Input.Up",
+    "down": "Input.Down",
+    "left": "Input.Left",
+    "right": "Input.Right",
+    "select": "Input.Select",
+    "ok": "Input.Select",
+    "back": "Input.Back",
+    "home": "Input.Home",
+    "context_menu": "Input.ContextMenu",
+    "info": "Input.Info",
+}
+_REMOTE_EXECUTE = {
+    "play": "play",
+    "pause": "pause",
+    "play_pause": "playpause",
+    "step_forward": "stepforward",
+    "step_backward": "stepbackward",
+}
 
 
 @dataclass(frozen=True)
@@ -32,6 +52,8 @@ class _Entry:
     subtitle: str
     location: str
     aliases: tuple[str, ...] = ()
+    group: str = ""
+    stream: str = ""
 
 
 class LinuxDeviceTransport(DeviceTransport):
@@ -115,6 +137,7 @@ class LinuxDeviceTransport(DeviceTransport):
                         entries.append(_Entry(
                             provider="local", title=path.stem,
                             subtitle=f"本地媒体 · {path.suffix[1:].upper()}", location=key,
+                            group="本地媒体", stream="file",
                         ))
         entries.sort(key=lambda entry: (entry.title.casefold(), entry.location))
         return entries
@@ -137,7 +160,10 @@ class LinuxDeviceTransport(DeviceTransport):
             seen.add(key)
             aliases = tuple(item for item in (channel.tvg_name, channel.group) if item)
             subtitle = f"IPTV · {channel.group}" if channel.group else "IPTV"
-            entries.append(_Entry("iptv", title, subtitle, channel.url, aliases))
+            entries.append(_Entry(
+                "iptv", title, subtitle, channel.url, aliases,
+                group=channel.group or "未分组", stream=stream_type(channel.url),
+            ))
         entries.sort(key=lambda entry: (entry.title.casefold(), entry.location))
         return entries
 
@@ -154,7 +180,10 @@ class LinuxDeviceTransport(DeviceTransport):
                 raise TransportError(str(error), "UNAVAILABLE") from None
             return []
         return [
-            _Entry("jellyfin", item.title, item.subtitle, item.location, item.aliases)
+            _Entry(
+                "jellyfin", item.title, item.subtitle, item.location, item.aliases,
+                group="Jellyfin", stream="jellyfin",
+            )
             for item in items
         ]
 
@@ -184,12 +213,31 @@ class LinuxDeviceTransport(DeviceTransport):
         channels = self._iptv_entries()
         jellyfin = self._jellyfin_library()
         return {
-            "media": [{"title": item.title, "subtitle": item.subtitle, "provider": item.provider} for item in media[:500]],
-            "channels": [{"title": item.title, "subtitle": item.subtitle, "provider": item.provider} for item in channels[:500]],
+            "media": [
+                {
+                    "title": item.title, "name": item.title, "subtitle": item.subtitle,
+                    "provider": item.provider, "group": item.group, "stream": item.stream,
+                }
+                for item in media[:500]
+            ],
+            "channels": [
+                {
+                    "title": item.title, "name": item.title, "subtitle": item.subtitle,
+                    "provider": item.provider, "group": item.group, "stream": item.stream,
+                }
+                for item in channels[:500]
+            ],
             "jellyfin": [
-                {"title": item.title, "subtitle": item.subtitle, "provider": "jellyfin"}
+                {
+                    "title": item.title, "name": item.title, "subtitle": item.subtitle,
+                    "provider": "jellyfin", "group": "Jellyfin", "stream": "jellyfin",
+                }
                 for item in jellyfin[:500]
             ],
+            "iptv": {
+                "playlists": [str(path) for path in self._playlist_files()],
+                "source_dir": str(self.iptv_dir) if self.iptv_dir is not None else "",
+            },
         }
 
     def launch(self, app_id: str, route: str) -> dict[str, Any]:
@@ -309,6 +357,71 @@ class LinuxDeviceTransport(DeviceTransport):
             "volume": current["volume"], "previous_volume": previous["volume"],
             "stream": stream, "muted": current["muted"],
         }
+
+    def _active_player_id(self) -> int | None:
+        players = self._players()
+        if not players:
+            return None
+        return int(players[0]["playerid"])
+
+    def remote_control(self, action: str, step: int = 10) -> dict[str, Any]:
+        normalized = action.strip().lower()
+        if normalized in _REMOTE_INPUTS:
+            method = _REMOTE_INPUTS[normalized]
+            result = self._rpc(method)
+            return {"action": normalized, "method": method, "result": result or "OK"}
+        if normalized in _REMOTE_EXECUTE:
+            execute_action = _REMOTE_EXECUTE[normalized]
+            result = self._rpc("Input.ExecuteAction", {"action": execute_action})
+            return {
+                "action": normalized, "method": "Input.ExecuteAction",
+                "kodi_action": execute_action, "result": result or "OK",
+            }
+        if normalized == "stop":
+            player_id = self._active_player_id()
+            if player_id is None:
+                return {"action": normalized, "method": "Player.Stop", "result": "OK", "playing": False}
+            result = self._rpc("Player.Stop", {"playerid": player_id})
+            return {
+                "action": normalized, "method": "Player.Stop", "result": result or "OK",
+                "playing": False, "playerid": player_id,
+            }
+        if normalized == "mute":
+            result = self._rpc("Application.SetMute", {"mute": "toggle"})
+            current = self._rpc("Application.GetProperties", {"properties": ["muted"]})
+            return {
+                "action": normalized, "method": "Application.SetMute", "result": result or "OK",
+                "muted": bool(current.get("muted", False)),
+            }
+        if normalized in {"seek_forward", "seek_backward"}:
+            player_id = self._active_player_id()
+            if player_id is None:
+                return {
+                    "action": normalized, "method": "Player.Seek", "result": "OK",
+                    "seeked": False, "reason": "no active player",
+                }
+            properties = self._rpc("Player.GetProperties", {
+                "playerid": player_id, "properties": ["time", "totaltime"],
+            })
+            current = properties.get("time", {})
+            current_sec = current.get("hours", 0) * 3600 + current.get("minutes", 0) * 60 + current.get("seconds", 0)
+            total = properties.get("totaltime", {})
+            total_sec = total.get("hours", 0) * 3600 + total.get("minutes", 0) * 60 + total.get("seconds", 0)
+            offset = abs(int(step))
+            target = current_sec + offset if normalized == "seek_forward" else max(0, current_sec - offset)
+            if total_sec > 0:
+                target = min(target, total_sec)
+            hours, remainder = divmod(target, 3600)
+            minutes, seconds = divmod(remainder, 60)
+            result = self._rpc("Player.Seek", {
+                "playerid": player_id,
+                "value": {"time": {"hours": hours, "minutes": minutes, "seconds": seconds, "milliseconds": 0}},
+            })
+            return {
+                "action": normalized, "method": "Player.Seek", "result": result or "OK",
+                "seeked": True, "position_sec": target, "playerid": player_id,
+            }
+        raise TransportError(f"unsupported remote action: {action}", "INVALID_ARGUMENT")
 
     def _speak(self, text: str, message_id: str) -> dict[str, Any]:
         name = safe_artifact_name(message_id)

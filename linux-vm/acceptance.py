@@ -198,16 +198,38 @@ def main() -> None:
         time.sleep(0.2)
     assert player_speed(player["playerid"]) == 1, "Kodi did not resume"
 
-    _, channel = cli("run", "--text", "小飞，播放 CCTV-1", "--session-id", "live-acceptance")
+    # Exercise a real probed channel from /var/lib/freetv/iptv/live.m3u.
+    live_path = Path("/var/lib/freetv/iptv/live.m3u")
+    assert live_path.is_file() and "#EXTINF" in live_path.read_text(encoding="utf-8"), "no live IPTV playlist"
+    _, host_library, _ = web_json("GET", "/api/library")
+    real_channels = host_library.get("channels", [])
+    assert real_channels, "no real IPTV channels in /api/library"
+    channel_expected = real_channels[0]["title"]
+    channel_args = json.dumps({"query": channel_expected, "provider": "iptv", "autoplay": True}, ensure_ascii=False)
+    _, channel = cli("call", "media.search_play", "--args", channel_args, "--session-id", "live-acceptance")
     assert channel["ok"], channel
-    channel_media = next(item for item in channel["results"] if item["tool"] == "media.search_play")
-    assert channel_media["result"]["status"] == "playing", channel_media
-    assert channel_media["result"]["provider"] == "iptv", channel_media
-    assert channel_media["result"]["playback"]["title"] == "CCTV-1 综合", channel_media
+    channel_result = channel["result"]
+    assert channel_result["status"] == "playing", channel_result
+    assert channel_result["provider"] == "iptv", channel_result
+    assert channel_result["playback"]["title"] == channel_expected, channel_result
     channel_player = active_player()
     assert player_speed(channel_player["playerid"]) == 1
     channel_position = wait_position(channel_player["playerid"], 1.0)
     assert channel_position >= 1, "IPTV channel playback did not advance"
+    channel_media = {"result": channel_result}
+    remote_results = {}
+    for action, method in (("home", "Input.Home"), ("right", "Input.Right"), ("select", "Input.Select")):
+        remote_status, remote_payload, _ = web_json(
+            "POST", "/api/remote", {"action": action, "session_id": "live-remote"},
+        )
+        assert remote_status == 200 and remote_payload.get("ok"), remote_payload
+        assert remote_payload["remote"]["method"] == method, remote_payload
+        assert remote_payload["remote"]["result"] == "OK", remote_payload
+        remote_results[action] = remote_payload["remote"]
+    for _ in range(2):
+        mute_status, mute_payload, _ = web_json("POST", "/api/remote", {"action": "mute", "session_id": "live-remote"})
+        assert mute_status == 200 and mute_payload.get("ok"), mute_payload
+        remote_results.setdefault("mute_states", []).append(mute_payload["remote"]["muted"])
 
     _, notification = cli(
         "call", "ui.notify", "--args", '{"text":"FreeTV VM 验收通过","kind":"toast","speak":false}',
@@ -345,6 +367,7 @@ def main() -> None:
         "ambiguous_selected": selected_media["result"]["playback"],
         "iptv_channel": channel_media["result"]["playback"],
         "iptv_playback_position_sec": channel_position,
+        "remote": remote_results,
         "volume_readback": 37, "r2_fail_closed": True, "pause_speed": 0, "resume_speed": 1,
         "notification": notification["result"], "observation": observed["result"],
         "mcp": mcp,

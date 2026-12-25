@@ -110,6 +110,13 @@ def _parser() -> argparse.ArgumentParser:
     doctor.add_argument("--web-url", default=None, help="Web Remote base URL (default: FREETV_WEB_HOST/FREETV_WEB_PORT)")
     doctor.add_argument("--timeout", type=float, default=2.0, help="per-check HTTP timeout in seconds")
     commands.add_parser("verify", help="run the complete offline acceptance suite")
+    iptv = commands.add_parser("iptv-sync", help="fetch public M3U playlists, probe live streams and write live.m3u")
+    iptv.add_argument("--output", type=Path, default=None, help="output M3U path (default: <--iptv-dir>/live.m3u)")
+    iptv.add_argument("--source-url", action="append", default=[], help="custom M3U source URL (repeatable; env FREETV_IPTV_SOURCE_URLS)")
+    iptv.add_argument("--max-channels", type=int, default=15, help="maximum number of live channels to keep")
+    iptv.add_argument("--timeout", type=float, default=6.0, help="per-channel HTTP/ffprobe timeout in seconds")
+    iptv.add_argument("--workers", type=int, default=12, help="concurrent probe workers")
+    iptv.add_argument("--probe-limit", type=int, default=120, help="maximum candidate channels to probe")
     return parser
 
 
@@ -206,6 +213,20 @@ def main(argv: list[str] | None = None) -> int:
             for line in format_report(report):
                 print(line)
         return 0 if report["ok"] else 1
+    if options.command == "iptv-sync":
+        from .iptv_sync import sync_iptv
+
+        output = options.output or (options.iptv_dir / "live.m3u")
+        try:
+            result = sync_iptv(
+                output, source_urls=options.source_url or None,
+                max_channels=options.max_channels, timeout=options.timeout,
+                workers=options.workers, probe_limit=options.probe_limit,
+            )
+        except ValueError as error:
+            result = {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": str(error)}}
+        _print(result)
+        return 0 if result.get("ok") else 1
     options.state_dir.mkdir(parents=True, exist_ok=True)
     if options.command == "confirm":
         try:

@@ -22,6 +22,11 @@ for attempt in {1..90}; do
 done
 curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8090/api/status >"$EVIDENCE_DIR/web-ready.json"
 
+# Real TV screen: noVNC endpoint on the host and both services active in the VM.
+curl --fail --silent --show-error --max-time 10 http://127.0.0.1:6080/vnc.html >"$EVIDENCE_DIR/host-novnc.html"
+limactl shell --workdir /tmp "$VM_NAME" -- sudo -u freetv sh -c 'systemctl is-active freetv-kodi freetv-vnc freetv-web' >"$EVIDENCE_DIR/guest-services-active.txt"
+limactl shell --workdir /tmp "$VM_NAME" -- sudo -u freetv sh -c 'systemctl status freetv-kodi freetv-vnc --no-pager -l' >"$EVIDENCE_DIR/guest-services-status.txt" 2>&1 || true
+
 stop_fake_jellyfin
 curl --fail --silent --show-error --max-time 10 http://127.0.0.1:8090/api/library >"$EVIDENCE_DIR/host-web-library-degraded.json"
 python3 - "$EVIDENCE_DIR/host-web-library-degraded.json" <<'PY'
@@ -78,10 +83,45 @@ curl --fail --silent --show-error --max-time 10 \
 
 curl --fail --silent --show-error --max-time 10 \
   http://127.0.0.1:8090/api/library >"$EVIDENCE_DIR/host-web-library.json"
-curl --fail --silent --show-error --max-time 10 \
+IPTV_CHANNEL=$(python3 - "$EVIDENCE_DIR/host-web-library.json" <<'CHANNEL'
+import json
+import sys
+from pathlib import Path
+
+library = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+channels = library.get("channels", [])
+if not channels:
+    raise SystemExit("no real IPTV channels in /api/library")
+print(channels[0]["title"])
+CHANNEL
+)
+printf '%s\n' "$IPTV_CHANNEL" >"$EVIDENCE_DIR/host-iptv-channel.txt"
+PLAY_PAYLOAD=$(python3 - "$IPTV_CHANNEL" <<'PAYLOAD'
+import json
+import sys
+print(json.dumps({
+    "tool": "media.search_play",
+    "arguments": {"query": sys.argv[1], "provider": "iptv", "autoplay": True},
+    "session_id": "host-library",
+}, ensure_ascii=False))
+PAYLOAD
+)
+curl --fail --silent --show-error --max-time 15 \
   -H 'Content-Type: application/json' \
-  -d '{"tool":"media.search_play","arguments":{"query":"CCTV-1","provider":"iptv","autoplay":true},"session_id":"host-library"}' \
+  -d "$PLAY_PAYLOAD" \
   http://127.0.0.1:8090/api/tool | tee "$EVIDENCE_DIR/host-web-iptv-play.json"
+
+for action in home right select; do
+  curl --fail --silent --show-error --max-time 10 \
+    -H 'Content-Type: application/json' \
+    -d "{\"action\":\"$action\",\"session_id\":\"host-remote\"}" \
+    "http://127.0.0.1:8090/api/remote" >"$EVIDENCE_DIR/host-remote-$action.json"
+done
+
+# Capture a real frame from Xvfb :99 for the playing TV picture.
+limactl shell --workdir /tmp "$VM_NAME" -- sudo -u freetv sh -c \
+  'DISPLAY=:99 XAUTHORITY=/var/lib/freetv/state/Xauthority ffmpeg -y -loglevel error -f x11grab -video_size 1280x720 -i :99 -frames:v 1 /var/lib/freetv/state/tv-evidence.png'
+limactl shell --workdir /tmp "$VM_NAME" -- sudo -u freetv cat /var/lib/freetv/state/tv-evidence.png >"$EVIDENCE_DIR/tv-screen.png"
 
 curl --fail --silent --show-error --max-time 10 \
   -H 'Content-Type: application/json' \
@@ -135,14 +175,24 @@ status = json.loads((root / "host-web-status.json").read_text())
 audit = json.loads((root / "host-web-audit.json").read_text())
 voice_wav = (root / "voice-input.wav").read_bytes()
 assert ping["result"] == "pong", ping
+novnc = (root / "host-novnc.html").read_text(encoding="utf-8")
+assert "noVNC" in novnc or "vnc.html" in novnc, "noVNC page missing"
+services = (root / "guest-services-active.txt").read_text(encoding="utf-8").split()
+assert services == ["active", "active", "active"], services
+for action in ("home", "right", "select"):
+    remote = json.loads((root / f"host-remote-{action}.json").read_text(encoding="utf-8"))
+    assert remote.get("ok") and remote["remote"]["result"] == "OK", remote
+png = (root / "tv-screen.png").read_bytes()
+assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 10_000, "tv screenshot invalid"
 assert degraded["ok"] and degraded.get("jellyfin") == [], degraded
 assert library["ok"] and library["media"] and library["channels"], library
-assert any(item["title"] == "CCTV-1 综合" for item in library["channels"]), library
+iptv_channel = (root / "host-iptv-channel.txt").read_text(encoding="utf-8").strip()
+assert any(item["title"] == iptv_channel for item in library["channels"]), library
 assert any(item["title"] == "星际穿越" for item in library.get("jellyfin", [])), library
 for raw in (library_raw, degraded_raw, iptv_play_raw, jellyfin_play_raw, voice_raw):
     assert "api_key" not in raw, "api_key leaked into host web response"
 assert iptv_play["ok"] and iptv_play["result"]["provider"] == "iptv", iptv_play
-assert iptv_play["result"]["playback"]["title"] == "CCTV-1 综合", iptv_play
+assert iptv_play["result"]["playback"]["title"] == iptv_channel, iptv_play
 assert jellyfin_play["ok"] and jellyfin_play["result"]["provider"] == "jellyfin", jellyfin_play
 assert jellyfin_play["result"]["status"] == "playing", jellyfin_play
 assert jellyfin_play["result"]["playback"]["title"] == "星际穿越", jellyfin_play
@@ -182,7 +232,12 @@ summary = {
     "host_library_media": [item["title"] for item in library["media"]],
     "host_library_channels": [item["title"] for item in library["channels"]],
     "host_library_jellyfin": [item["title"] for item in library.get("jellyfin", [])],
+    "host_web_iptv_channel": iptv_channel,
     "host_web_iptv_playback": iptv_play["result"]["playback"],
+    "host_novnc": True,
+    "guest_services_active": services,
+    "host_remote": "home/right/select OK",
+    "tv_screen_png_bytes": len(png),
     "host_web_jellyfin_playback": jellyfin_play["result"]["playback"],
     "host_web_voice_transcript": voice["transcript"],
     "host_web_voice_response": voice["response"],
