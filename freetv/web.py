@@ -29,6 +29,7 @@ class WebRemote:
         self, gateway: ToolGateway, audit_path: Path,
         planner: Any | None = None, planner_timeout_s: float = 15,
         sync_fn: Any | None = None, agent: AgentRuntime | None = None,
+        gaming: Any | None = None,
     ) -> None:
         base_planner = planner or LinuxScriptedPlanner()
         self.session = Stage0Session(
@@ -52,6 +53,39 @@ class WebRemote:
                 timeout_s=planner_timeout_s,
                 initial_backend=os.environ.get("FREETV_AGENT_BACKEND") or "rules",
             )
+        if gaming is not None:
+            self.gaming = gaming
+        else:
+            from .gaming import DEFAULT_KODI_URL, GamingManager
+
+            transport_url = getattr(getattr(self.session.gateway, "transport", None), "kodi_url", None)
+            self.gaming = GamingManager(
+                state_dir=audit_path.parent,
+                kodi_url=str(transport_url or os.environ.get("FREETV_KODI_URL") or DEFAULT_KODI_URL),
+            )
+
+    def gaming_status(self) -> dict[str, Any]:
+        return self.gaming.status()
+
+    def gaming_launch(self, game: Any = None, core: Any = None) -> dict[str, Any]:
+        if game is not None and (not isinstance(game, str) or not game.strip() or len(game) > 200):
+            raise ValueError("game must be a non-empty string of at most 200 characters")
+        if core is not None and (not isinstance(core, str) or not core.strip() or len(core) > 100):
+            raise ValueError("core must be a non-empty string of at most 100 characters")
+        return self.gaming.launch(game, core)
+
+    def gaming_stop(self) -> dict[str, Any]:
+        return self.gaming.stop()
+
+    def gaming_input(self, action: Any, hold_ms: Any = 120, session_id: Any = "web") -> dict[str, Any]:
+        if not isinstance(session_id, str) or not session_id or len(session_id) > 100:
+            raise ValueError("invalid session_id")
+        return self.gaming.input(action, hold_ms, session_id)
+
+    def gaming_config(self, updates: Any) -> dict[str, Any]:
+        if updates is None:
+            return self.gaming.get_config()
+        return self.gaming.update_config(updates)
 
     def agent_status(self) -> dict[str, Any]:
         return self.agent.status()
@@ -236,6 +270,8 @@ class RemoteHandler(BaseHTTPRequestHandler):
             self._json(self.remote.agent_status())
         elif path.path == "/api/library":
             self._json(self.remote.library())
+        elif path.path == "/api/gaming/status":
+            self._json(self.remote.gaming_status())
         elif path.path == "/api/audit":
             try:
                 limit = min(100, max(1, int(parse_qs(path.query).get("limit", ["30"])[0])))
@@ -330,6 +366,17 @@ class RemoteHandler(BaseHTTPRequestHandler):
                     max_probe_ms=payload.get("max_probe_ms"),
                     session_id=payload.get("session_id", "web"),
                 )
+            elif path.path == "/api/gaming/launch":
+                result = self.remote.gaming_launch(payload.get("game"), payload.get("core"))
+            elif path.path == "/api/gaming/stop":
+                result = self.remote.gaming_stop()
+            elif path.path == "/api/gaming/input":
+                result = self.remote.gaming_input(
+                    payload.get("action"), payload.get("hold_ms", 120),
+                    payload.get("session_id", "web"),
+                )
+            elif path.path == "/api/gaming/config":
+                result = self.remote.gaming_config(payload.get("updates"))
             else:
                 self._error("not found", 404)
                 return

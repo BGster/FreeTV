@@ -213,6 +213,33 @@ freetv doctor --json     # 机器可读 JSON（验收脚本使用）
 
 只读检查项：Kodi JSON-RPC Ping（关键）、Web Remote `/api/status`（关键）、Jellyfin 配置/可达性（可选，不泄露 key）、TTS（`espeak-ng` 或命令，可选）、ASR（command/auto/none，关键）、Fcitx5 + voiceinput 插件与配置（可选）、systemd 服务状态（`systemctl is-active freetv-kodi.service freetv-web.service`，无 systemd 时优雅 `skipped`）。
 
+### 游戏模式（RetroArch）
+
+Kodi 与 RetroArch 共用 Xvfb `:99`：进入游戏模式时 FreeTV 会先暂停 Kodi 播放并隐藏 Kodi 窗口，再在 `:99` 上全屏启动 RetroArch，noVNC 主屏（`:6080`）立即切换到真实游戏画面；退出时优雅退出 RetroArch 并恢复 Kodi 电视画面与播放。
+
+```bash
+# 安装（provision 自动执行；可单独重跑）
+sudo bash /tmp/freetv/scripts/install-gaming.sh
+
+# 状态 / 启动 / 输入 / 停止 / 配置（CLI）
+/opt/freetv/bin/freetv gaming status
+/opt/freetv/bin/freetv gaming launch --game freetv-homebrew --core nestopia
+/opt/freetv/bin/freetv gaming input --action right
+/opt/freetv/bin/freetv gaming stop
+/opt/freetv/bin/freetv gaming config --set video_vsync=false
+
+# Web API
+curl -s http://127.0.0.1:8090/api/gaming/status | python3 -m json.tool
+curl -s -X POST http://127.0.0.1:8090/api/gaming/launch -H 'Content-Type: application/json' -d '{"game":"freetv-homebrew"}'
+curl -s -X POST http://127.0.0.1:8090/api/gaming/input  -H 'Content-Type: application/json' -d '{"action":"right","hold_ms":150}'
+curl -s -X POST http://127.0.0.1:8090/api/gaming/stop
+```
+
+- **核心与游戏**：核心来自 apt（`libretro-nestopia/gambatte/mgba/snes9x/genesisplusgx`，路径 `/usr/lib/aarch64-linux-gnu/libretro/`）；ROM 只认 `/var/lib/freetv/games/` 下的白名单后缀（`.nes/.gba/.sfc/...`）。首版权游戏是仓库 `scripts/make-homebrew-rom.py` 生成的自制开源 NES homebrew ROM（`freetv-homebrew.nes`，方向键移动角色、A 键换背景色），零第三方版权。
+- **输入双通道**：游戏键位（up/down/left/right/a/b/x/y/l/r/start/select）经 `xdotool` XTEST 注入；系统动作（`pause/menu/reset/save_state/load_state/fast_forward/screenshot`）走 RetroArch UDP 网络命令（`network_cmd_port=55355`）。`POST /api/gaming/input` 的 `action` 即上述名称。
+- **配置托管**：`retroarch.cfg` 位于 `/var/lib/freetv/.config/retroarch/`，已设 `config_save_on_exit=false`（RetroArch 退出会整文件重写配置，必须关闭才不会被覆盖）。无 GPU 调优：`video_driver=gl`（实测 `sdl2` 在无 WM 的 Xvfb 下只创建 1x1 窗口、`vulkan` 无 ICD）、关垂直同步/平滑、低延迟音频。Web/CLI 只能改白名单键（驱动/宽高比/垂直同步/平滑/帧延迟/刷新率/网络命令端口等），并持久化回文件。
+- **诊断**：`freetv doctor` 新增 `retroarch`（安装与版本）与 `retroarch_cores`（核心/游戏数量）两项可选检查。
+
 ### Orca Planner（可选）
 
 默认 planner 为离线确定性的 `scripted`（可离线、可重复、作为 Orca 不可用时的兜底）。Linux 后端可使用之前已验证的 Orca/OpenCode 一次性规划器与只读 MCP stdio：
