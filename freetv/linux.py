@@ -389,7 +389,7 @@ class LinuxDeviceTransport(DeviceTransport):
             self._rpc("Player.Open", {"item": {"file": selected.location}})
         # Slow IPTV sources (high probe_ms) need extra startup time before Kodi
         # reports the new stream; fast channels keep the original 7s deadline.
-        switch_timeout = max(7.0, min(20.0, selected.latency_ms / 1000.0 + 5.0))
+        switch_timeout = max(7.0, min(25.0, selected.latency_ms / 1000.0 + 8.0))
         players = self._wait_for_player(selected.location, selected.title, timeout=switch_timeout)
         return {
             "provider": selected.provider, "query": query, "status": "playing",

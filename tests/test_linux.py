@@ -283,7 +283,7 @@ class IptvSwitchLatencyTests(unittest.TestCase):
         played = self.transport.search_play("Slow", "iptv", None, True)
         self.assertTrue(played["status"] == "playing", played)
         self.assertEqual(len(seen), 1)
-        self.assertAlmostEqual(seen[0], 14.0)
+        self.assertAlmostEqual(seen[0], 17.0)
 
 
 if __name__ == "__main__":
