@@ -304,8 +304,10 @@ class GamingWebApiTests(unittest.TestCase):
 class GamingHtmlTests(unittest.TestCase):
     def test_web_html_contains_gaming_entry(self) -> None:
         html = (ROOT / "freetv" / "web.html").read_text(encoding="utf-8")
+        assets = "".join(path.read_text(encoding="utf-8") for path in (ROOT / "freetv" / "static").glob("*.js"))
+        combined = html + assets
         for needle in ("游戏模式", "/api/gaming/status", "/api/gaming/launch", "/api/gaming/stop", "/api/gaming/input", "/api/gaming/config", "返回电视"):
-            self.assertIn(needle, html)
+            self.assertIn(needle, combined)
 
 
 class GamingCliTests(unittest.TestCase):

@@ -6,11 +6,13 @@ same display, so the noVNC main screen shows the real game; exiting stops
 RetroArch gracefully and remaps/resumes Kodi. Only allow-listed games
 (`/var/lib/freetv/games`) and installed libretro cores are launchable.
 """
+
 from __future__ import annotations
 
 import glob
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -33,28 +35,60 @@ CORE_SUFFIX = "_libretro.so"
 RUNTIME_FILE = "gaming-state.json"
 LOG_FILE = "gaming-retroarch.log"
 
-ROM_SUFFIXES = {".nes", ".fds", ".gb", ".gbc", ".gba", ".sfc", ".smc", ".gen", ".md", ".sms", ".zip", ".7z"}
+ROM_SUFFIXES = {
+    ".nes",
+    ".fds",
+    ".gb",
+    ".gbc",
+    ".gba",
+    ".sfc",
+    ".smc",
+    ".gen",
+    ".md",
+    ".sms",
+    ".zip",
+    ".7z",
+}
 ROM_CORE_HINTS = {
-    ".nes": "nestopia", ".fds": "nestopia",
-    ".gb": "gambatte", ".gbc": "gambatte",
+    ".nes": "nestopia",
+    ".fds": "nestopia",
+    ".gb": "gambatte",
+    ".gbc": "gambatte",
     ".gba": "mgba",
-    ".sfc": "snes9x", ".smc": "snes9x",
-    ".gen": "genesisplusgx", ".md": "genesisplusgx", ".sms": "genesisplusgx",
+    ".sfc": "snes9x",
+    ".smc": "snes9x",
+    ".gen": "genesisplusgx",
+    ".md": "genesisplusgx",
+    ".sms": "genesisplusgx",
 }
 
 # Gamepad actions injected through XTEST (xdotool); values are RetroArch key
 # names as written into retroarch.cfg (lowercase; "return" for Enter).
 DEFAULT_KEYBINDINGS = {
-    "up": "up", "down": "down", "left": "left", "right": "right",
-    "a": "x", "b": "z", "x": "s", "y": "a",
-    "l": "q", "r": "w",
-    "start": "return", "select": "backspace",
+    "up": "up",
+    "down": "down",
+    "left": "left",
+    "right": "right",
+    "a": "x",
+    "b": "z",
+    "x": "s",
+    "y": "a",
+    "l": "q",
+    "r": "w",
+    "l2": "1",
+    "r2": "3",
+    "l3": "2",
+    "r3": "4",
+    "start": "return",
+    "select": "backspace",
 }
+DEFAULT_REWIND_KEY = "r"
 
 # System-level actions sent over the RetroArch UDP network-command port.
 UDP_COMMANDS = {
     "pause": "PAUSE_TOGGLE",
     "menu": "MENU_TOGGLE",
+    "home": "MENU_TOGGLE",
     "reset": "RESET",
     "save_state": "SAVE_STATE",
     "load_state": "LOAD_STATE",
@@ -73,18 +107,72 @@ CONFIG_WHITELIST: dict[str, Callable[[Any], str | None]] = {
     "video_smooth": lambda v: _as_bool(v),
     "video_threaded": lambda v: _as_bool(v),
     "video_scale_integer": lambda v: _as_bool(v),
-    "video_aspect_ratio": lambda v: v if v in {"4:3", "16:9", "1.3333", "1.7778", "0"} else None,
-    "video_rotation": lambda v: str(int(v)) if str(v).strip().lstrip("-").isdigit() and int(v) in {0, 1, 2, 3} else None,
+    "video_aspect_ratio": lambda v: (
+        v if v in {"4:3", "16:9", "1.3333", "1.7778", "0"} else None
+    ),
+    "video_rotation": lambda v: (
+        str(int(v))
+        if str(v).strip().lstrip("-").isdigit() and int(v) in {0, 1, 2, 3}
+        else None
+    ),
     "video_frame_delay": lambda v: str(int(v)) if 0 <= int(v) <= 30 else None,
-    "video_refresh_rate": lambda v: str(round(float(v), 6)) if 10 <= float(v) <= 1000 else None,
+    "video_refresh_rate": lambda v: (
+        str(round(float(v), 6)) if 10 <= float(v) <= 1000 else None
+    ),
     "audio_driver": lambda v: v if v in {"alsa", "sdl2", "pulse", "null"} else None,
     "audio_latency": lambda v: str(int(v)) if 0 <= int(v) <= 512 else None,
     "audio_sync": lambda v: _as_bool(v),
-    "fastforward_ratio": lambda v: str(round(float(v), 6)) if float(v) == 0 or 1 <= float(v) <= 10 else None,
+    "fastforward_ratio": lambda v: (
+        str(round(float(v), 6)) if float(v) == 0 or 1 <= float(v) <= 10 else None
+    ),
     "rewind_enable": lambda v: _as_bool(v),
     "network_cmd_enable": lambda v: _as_bool(v),
     "network_cmd_port": lambda v: str(int(v)) if 1024 <= int(v) <= 65535 else None,
 }
+
+# Layout-independent aliases so physical controllers (Xbox/Switch/PS) and
+# camelCase callers reach the same logical RetroArch action.
+ACTION_ALIASES = {
+    "fastforward": "fast_forward",
+    "ff": "fast_forward",
+    "fast_forward_hold": "fast_forward",
+    "savestate": "save_state",
+    "save": "save_state",
+    "loadstate": "load_state",
+    "load": "load_state",
+    "menu_toggle": "menu",
+    "menutoggle": "menu",
+    "guide": "menu",
+    "xbox_home": "menu",
+    "ps_home": "menu",
+    "pause_toggle": "pause",
+    "resume": "pause",
+    "stateslotplus": "state_slot_plus",
+    "stateslotminus": "state_slot_minus",
+    "audiomute": "audio_mute",
+    "mute": "audio_mute",
+    "lb": "l",
+    "l1": "l",
+    "rb": "r",
+    "r1": "r",
+    "lt": "l2",
+    "zl": "l2",
+    "rt": "r2",
+    "zr": "r2",
+    "l3_click": "l3",
+    "r3_click": "r3",
+    "confirm": "a",
+    "ok": "a",
+    "cancel": "b",
+    "back": "select",
+    "dpad_up": "up",
+    "dpad_down": "down",
+    "dpad_left": "left",
+    "dpad_right": "right",
+    "rewind_toggle": "rewind",
+}
+_CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+MAX_ACTIONS = 8
 
 _BOOL_TRUE = {"true", "1", "yes", "on"}
 _BOOL_FALSE = {"false", "0", "no", "off"}
@@ -101,6 +189,12 @@ def _as_bool(value: Any) -> str | None:
     return None
 
 
+def normalize_action(raw: str) -> str:
+    text = _CAMEL_RE.sub("_", raw.strip())
+    text = re.sub(r"[\s-]+", "_", text).lower()
+    return ACTION_ALIASES.get(text, text)
+
+
 DEFAULT_CONFIG: dict[str, str] = {
     "config_save_on_exit": "false",
     "video_driver": "gl",
@@ -115,6 +209,7 @@ DEFAULT_CONFIG: dict[str, str] = {
     "audio_sync": "false",
     "fastforward_ratio": "0",
     "rewind_enable": "false",
+    "input_rewind": DEFAULT_REWIND_KEY,
     "network_cmd_enable": "true",
     "network_cmd_port": str(DEFAULT_NETWORK_CMD_PORT),
 }
@@ -145,7 +240,11 @@ def write_config(path: Path, updates: dict[str, str]) -> None:
     if path.is_file():
         for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
             stripped = raw.strip()
-            key = stripped.split("=", 1)[0].strip() if "=" in stripped and not stripped.startswith("#") else None
+            key = (
+                stripped.split("=", 1)[0].strip()
+                if "=" in stripped and not stripped.startswith("#")
+                else None
+            )
             if key in updates:
                 lines.append(f'{key} = "{updates[key]}"')
                 seen.add(key)
@@ -182,13 +281,29 @@ class GamingManager:
     ) -> None:
         self.state_dir = Path(state_dir) if state_dir is not None else None
         self.kodi_url = kodi_url
-        self.games_dir = Path(games_dir or os.environ.get("FREETV_GAMES_DIR") or DEFAULT_GAMES_DIR)
-        self.config_path = Path(config_path or os.environ.get("FREETV_RETROARCH_CONFIG") or DEFAULT_CONFIG_PATH)
-        self.display = str(display or os.environ.get("FREETV_KODI_DISPLAY") or DEFAULT_DISPLAY)
-        self.xauthority = Path(xauthority or os.environ.get("FREETV_XAUTHORITY") or DEFAULT_XAUTHORITY)
-        self.home = Path(home or os.environ.get("FREETV_GAMING_HOME") or "/var/lib/freetv")
-        self.retroarch_bin = retroarch_bin or os.environ.get("FREETV_RETROARCH_BIN") or "retroarch"
-        self.xdotool_bin = xdotool_bin or os.environ.get("FREETV_XDOTOOL_BIN") or "xdotool"
+        self.games_dir = Path(
+            games_dir or os.environ.get("FREETV_GAMES_DIR") or DEFAULT_GAMES_DIR
+        )
+        self.config_path = Path(
+            config_path
+            or os.environ.get("FREETV_RETROARCH_CONFIG")
+            or DEFAULT_CONFIG_PATH
+        )
+        self.display = str(
+            display or os.environ.get("FREETV_KODI_DISPLAY") or DEFAULT_DISPLAY
+        )
+        self.xauthority = Path(
+            xauthority or os.environ.get("FREETV_XAUTHORITY") or DEFAULT_XAUTHORITY
+        )
+        self.home = Path(
+            home or os.environ.get("FREETV_GAMING_HOME") or "/var/lib/freetv"
+        )
+        self.retroarch_bin = (
+            retroarch_bin or os.environ.get("FREETV_RETROARCH_BIN") or "retroarch"
+        )
+        self.xdotool_bin = (
+            xdotool_bin or os.environ.get("FREETV_XDOTOOL_BIN") or "xdotool"
+        )
         self._launcher = launcher or self._spawn
         self._alive = alive_fn or self._pid_alive
         self._window_probe = window_probe or self.retroarch_window
@@ -197,22 +312,40 @@ class GamingManager:
             self._core_dirs = [Path(item) for item in core_dirs]
         else:
             env_dirs = os.environ.get("FREETV_LIBRETRO_DIR", "")
-            self._core_dirs = [Path(item) for item in env_dirs.split(os.pathsep) if item.strip()]
-        self.runtime_path = self.state_dir / RUNTIME_FILE if self.state_dir is not None else None
-        self.log_path = self.state_dir / LOG_FILE if self.state_dir is not None else Path("/dev/null")
+            self._core_dirs = [
+                Path(item) for item in env_dirs.split(os.pathsep) if item.strip()
+            ]
+        self.runtime_path = (
+            self.state_dir / RUNTIME_FILE if self.state_dir is not None else None
+        )
+        self.log_path = (
+            self.state_dir / LOG_FILE
+            if self.state_dir is not None
+            else Path("/dev/null")
+        )
 
     # ---------- discovery ----------
 
     def installed(self) -> bool:
-        return shutil.which(self.retroarch_bin) is not None or os.path.sep in self.retroarch_bin and Path(self.retroarch_bin).exists()
+        return (
+            shutil.which(self.retroarch_bin) is not None
+            or os.path.sep in self.retroarch_bin
+            and Path(self.retroarch_bin).exists()
+        )
 
     def version(self) -> str:
-        binary = shutil.which(self.retroarch_bin) or (self.retroarch_bin if os.path.sep in self.retroarch_bin else None)
+        binary = shutil.which(self.retroarch_bin) or (
+            self.retroarch_bin if os.path.sep in self.retroarch_bin else None
+        )
         if not binary:
             return ""
         try:
             result = subprocess.run(
-                [binary, "--version"], capture_output=True, text=True, timeout=8, check=False,
+                [binary, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=8,
+                check=False,
             )
         except (OSError, subprocess.SubprocessError):
             return ""
@@ -220,14 +353,24 @@ class GamingManager:
             line = line.strip()
             if line.startswith("Version:"):
                 return line.split("Version:", 1)[1].strip()
-        return (result.stdout or "").strip().splitlines()[:1][0] if (result.stdout or "").strip() else ""
+        return (
+            (result.stdout or "").strip().splitlines()[:1][0]
+            if (result.stdout or "").strip()
+            else ""
+        )
 
     def core_search_dirs(self) -> list[Path]:
         if self._core_dirs:
             return list(self._core_dirs)
         found: list[Path] = []
-        for pattern in ("/usr/lib/*/libretro", "/usr/lib/libretro", "/usr/local/lib/libretro"):
-            found.extend(Path(item) for item in sorted(glob.glob(pattern)) if Path(item).is_dir())
+        for pattern in (
+            "/usr/lib/*/libretro",
+            "/usr/lib/libretro",
+            "/usr/local/lib/libretro",
+        ):
+            found.extend(
+                Path(item) for item in sorted(glob.glob(pattern)) if Path(item).is_dir()
+            )
         self._core_dirs = found
         return found
 
@@ -251,16 +394,23 @@ class GamingManager:
         if root.is_symlink() or not root.is_dir():
             return result
         for current, dirs, files in os.walk(root, followlinks=False):
-            dirs[:] = sorted(name for name in dirs if not (Path(current) / name).is_symlink())
+            dirs[:] = sorted(
+                name for name in dirs if not (Path(current) / name).is_symlink()
+            )
             for name in sorted(files):
                 path = Path(current) / name
                 if path.is_symlink() or path.suffix.lower() not in ROM_SUFFIXES:
                     continue
                 hint = ROM_CORE_HINTS.get(path.suffix.lower(), "")
-                result.append({
-                    "id": path.stem, "title": path.stem, "path": str(path),
-                    "core_hint": hint, "builtin": False,
-                })
+                result.append(
+                    {
+                        "id": path.stem,
+                        "title": path.stem,
+                        "path": str(path),
+                        "core_hint": hint,
+                        "builtin": False,
+                    }
+                )
         return result
 
     # ---------- process / runtime state ----------
@@ -303,34 +453,51 @@ class GamingManager:
         try:
             with open(log_path, "ab", buffering=0) as log:
                 process = subprocess.Popen(  # noqa: S603
-                    argv, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                    env=env, start_new_session=True,
+                    argv,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log,
+                    stderr=subprocess.STDOUT,
+                    env=env,
+                    start_new_session=True,
                 )
         except OSError as error:
-            raise TransportError(f"cannot launch RetroArch: {error}", "UNAVAILABLE") from error
+            raise TransportError(
+                f"cannot launch RetroArch: {error}", "UNAVAILABLE"
+            ) from error
         return process.pid
 
     def _display_env(self) -> dict[str, str]:
         env = dict(os.environ)
-        env.update({
-            "DISPLAY": f":{self.display}",
-            "XAUTHORITY": str(self.xauthority),
-            "HOME": str(self.home),
-            "LIBGL_ALWAYS_SOFTWARE": "1",
-        })
+        env.update(
+            {
+                "DISPLAY": f":{self.display}",
+                "XAUTHORITY": str(self.xauthority),
+                "HOME": str(self.home),
+                "LIBGL_ALWAYS_SOFTWARE": "1",
+            }
+        )
         env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
         return env
 
     def _xdotool(self, *args: str, timeout: float = 5.0) -> str:
-        binary = shutil.which(self.xdotool_bin) or (self.xdotool_bin if os.path.sep in self.xdotool_bin else None)
+        binary = shutil.which(self.xdotool_bin) or (
+            self.xdotool_bin if os.path.sep in self.xdotool_bin else None
+        )
         if not binary:
             raise TransportError("xdotool is not installed", "UNAVAILABLE")
         result = subprocess.run(  # noqa: S603
-            [binary, *args], env=self._display_env(), capture_output=True, text=True,
-            timeout=timeout, check=False,
+            [binary, *args],
+            env=self._display_env(),
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
         )
         if result.returncode != 0:
-            raise TransportError(f"xdotool {' '.join(args[:2])} failed: {(result.stderr or '').strip()}", "UNAVAILABLE")
+            raise TransportError(
+                f"xdotool {' '.join(args[:2])} failed: {(result.stderr or '').strip()}",
+                "UNAVAILABLE",
+            )
         return (result.stdout or "").strip()
 
     def retroarch_window(self) -> int | None:
@@ -350,8 +517,15 @@ class GamingManager:
             if not self._alive(pid):
                 tail = ""
                 if self.log_path.is_file():
-                    tail = "\n".join(self.log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-5:])
-                raise TransportError(f"RetroArch exited during startup: {tail or 'see log'}", "UNAVAILABLE")
+                    tail = "\n".join(
+                        self.log_path.read_text(
+                            encoding="utf-8", errors="replace"
+                        ).splitlines()[-5:]
+                    )
+                raise TransportError(
+                    f"RetroArch exited during startup: {tail or 'see log'}",
+                    "UNAVAILABLE",
+                )
             if self._window_probe() is not None:
                 return True
             time.sleep(0.25)
@@ -364,17 +538,26 @@ class GamingManager:
         import urllib.error
         import urllib.request
 
-        body = _json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}).encode()
+        body = _json.dumps(
+            {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
+        ).encode()
         request = urllib.request.Request(  # noqa: S310
-            self.kodi_url, data=body, headers={"Content-Type": "application/json"}, method="POST",
+            self.kodi_url,
+            data=body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
         )
         try:
             with urllib.request.urlopen(request, timeout=3) as response:  # noqa: S310
                 payload = _json.loads(response.read())
         except (OSError, ValueError, urllib.error.URLError) as error:
-            raise TransportError(f"Kodi JSON-RPC unavailable: {error}", "UNAVAILABLE") from error
+            raise TransportError(
+                f"Kodi JSON-RPC unavailable: {error}", "UNAVAILABLE"
+            ) from error
         if "error" in payload:
-            raise TransportError(f"Kodi JSON-RPC error: {payload['error']}", "UNAVAILABLE")
+            raise TransportError(
+                f"Kodi JSON-RPC error: {payload['error']}", "UNAVAILABLE"
+            )
         return payload.get("result")
 
     def _kodi_pause(self) -> dict[str, Any]:
@@ -383,10 +566,14 @@ class GamingManager:
             paused = False
             for player in players[:1]:
                 properties = self._kodi_rpc(
-                    "Player.GetProperties", {"playerid": player["playerid"], "properties": ["speed"]}
+                    "Player.GetProperties",
+                    {"playerid": player["playerid"], "properties": ["speed"]},
                 )
                 if properties.get("speed") != 0:
-                    self._kodi_rpc("Player.PlayPause", {"playerid": player["playerid"], "play": False})
+                    self._kodi_rpc(
+                        "Player.PlayPause",
+                        {"playerid": player["playerid"], "play": False},
+                    )
                     paused = True
             return {"paused": paused, "players": len(players)}
         except TransportError as error:
@@ -398,10 +585,14 @@ class GamingManager:
             resumed = False
             for player in players[:1]:
                 properties = self._kodi_rpc(
-                    "Player.GetProperties", {"playerid": player["playerid"], "properties": ["speed"]}
+                    "Player.GetProperties",
+                    {"playerid": player["playerid"], "properties": ["speed"]},
                 )
                 if properties.get("speed") == 0:
-                    self._kodi_rpc("Player.PlayPause", {"playerid": player["playerid"], "play": True})
+                    self._kodi_rpc(
+                        "Player.PlayPause",
+                        {"playerid": player["playerid"], "play": True},
+                    )
                     resumed = True
             return {"resumed": resumed, "players": len(players)}
         except TransportError as error:
@@ -436,15 +627,20 @@ class GamingManager:
         running = None
         if state:
             running = {
-                "pid": state.get("pid"), "core": state.get("core"), "game": state.get("game"),
-                "rom": state.get("rom", ""), "started_at": state.get("started_at"),
+                "pid": state.get("pid"),
+                "core": state.get("core"),
+                "game": state.get("game"),
+                "rom": state.get("rom", ""),
+                "started_at": state.get("started_at"),
             }
         return {
             "ok": True,
             "mode": "gaming" if state else "tv",
             "retroarch": {
-                "installed": self.installed(), "version": self.version(),
-                "binary": shutil.which(self.retroarch_bin) or (self.retroarch_bin if os.path.sep in self.retroarch_bin else ""),
+                "installed": self.installed(),
+                "version": self.version(),
+                "binary": shutil.which(self.retroarch_bin)
+                or (self.retroarch_bin if os.path.sep in self.retroarch_bin else ""),
             },
             "cores": self.cores(),
             "games": self.games(),
@@ -452,10 +648,14 @@ class GamingManager:
             "config": self.config_summary(),
         }
 
-    def _resolve_launch(self, game: Any, core: Any) -> tuple[dict[str, Any], dict[str, Any]]:
+    def _resolve_launch(
+        self, game: Any, core: Any
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
         games = self.games()
         if not games:
-            raise TransportError("no games installed in the games directory", "UNAVAILABLE")
+            raise TransportError(
+                "no games installed in the games directory", "UNAVAILABLE"
+            )
         if game is None:
             return games[0], {}
         if not isinstance(game, str) or not game.strip():
@@ -478,7 +678,9 @@ class GamingManager:
         installed = {item["name"]: item["path"] for item in self.cores()}
         core_name = (core or rom.get("core_hint") or "").strip()
         if not core_name:
-            raise ValueError(f"no libretro core could be inferred for game: {rom['title']}")
+            raise ValueError(
+                f"no libretro core could be inferred for game: {rom['title']}"
+            )
         core_path = installed.get(core_name)
         if core_path is None:
             raise ValueError(f"core is not installed: {core_name}")
@@ -491,16 +693,26 @@ class GamingManager:
         if not rom_path.is_file():
             raise TransportError(f"rom file is missing: {rom_path}", "UNAVAILABLE")
         argv = [
-            self.retroarch_bin, "--config", str(self.config_path),
-            "-L", core_path, str(rom_path),
+            self.retroarch_bin,
+            "--config",
+            str(self.config_path),
+            "-L",
+            core_path,
+            str(rom_path),
         ]
         pid = self._launcher(argv, self._display_env(), self.log_path)
         started_at = time.time()
         window_ready = self._wait_for_window(pid)
         state = {
-            "pid": pid, "core": core_name, "game": rom["id"], "rom": str(rom_path),
-            "started_at": started_at, "kodi_paused": bool(kodi.get("paused")),
-            "kodi_windows": kodi_windows, "window_ready": window_ready, "command": argv,
+            "pid": pid,
+            "core": core_name,
+            "game": rom["id"],
+            "rom": str(rom_path),
+            "started_at": started_at,
+            "kodi_paused": bool(kodi.get("paused")),
+            "kodi_windows": kodi_windows,
+            "window_ready": window_ready,
+            "command": argv,
         }
         if self.runtime_path is not None:
             self.runtime_path.parent.mkdir(parents=True, exist_ok=True)
@@ -508,27 +720,82 @@ class GamingManager:
             tmp.write_text(json.dumps(state) + "\n", encoding="utf-8")
             os.replace(tmp, self.runtime_path)
         return {
-            "ok": True, "mode": "gaming", "pid": pid, "core": core_name,
-            "game": rom["id"], "window_ready": window_ready, "kodi": kodi,
+            "ok": True,
+            "mode": "gaming",
+            "pid": pid,
+            "core": core_name,
+            "game": rom["id"],
+            "window_ready": window_ready,
+            "kodi": kodi,
         }
 
-    def input(self, action: Any, hold_ms: Any = 120, session_id: Any = "web") -> dict[str, Any]:
-        if not isinstance(action, str) or not action.strip() or len(action) > 40:
-            raise ValueError("action must be a non-empty string of at most 40 characters")
-        if not isinstance(hold_ms, int) or isinstance(hold_ms, bool) or not 20 <= hold_ms <= 5000:
+    def input(
+        self, action: Any, hold_ms: Any = 120, session_id: Any = "web"
+    ) -> dict[str, Any]:
+        if isinstance(action, str):
+            raw_actions = [action]
+        elif isinstance(action, list) and action:
+            raw_actions = action
+        else:
+            raise ValueError(
+                "action must be a non-empty string or a non-empty array of strings"
+            )
+        if len(raw_actions) > MAX_ACTIONS:
+            raise ValueError(f"at most {MAX_ACTIONS} actions may be sent per request")
+        for item in raw_actions:
+            if not isinstance(item, str) or not item.strip() or len(item) > 40:
+                raise ValueError(
+                    "action must be a non-empty string of at most 40 characters"
+                )
+        if (
+            not isinstance(hold_ms, int)
+            or isinstance(hold_ms, bool)
+            or not 20 <= hold_ms <= 5000
+        ):
             raise ValueError("hold_ms must be an integer between 20 and 5000")
-        normalized = action.strip().lower()
+        normalized = [normalize_action(item) for item in raw_actions]
         state = self.runtime_state()
         if state is None:
             raise TransportError("no RetroArch game is running", "UNAVAILABLE")
+        results = [self._input_one(name, hold_ms, state) for name in normalized]
+        if len(results) == 1:
+            return results[0]
+        return {
+            "ok": True,
+            "actions": normalized,
+            "results": results,
+            "method": "batch",
+            "game": state.get("game"),
+            "mode": "gaming",
+        }
+
+    def _input_one(
+        self, normalized: str, hold_ms: int, state: dict[str, Any]
+    ) -> dict[str, Any]:
         if normalized in UDP_COMMANDS:
-            port = int(self.config_summary().get("network_cmd_port", DEFAULT_NETWORK_CMD_PORT) or DEFAULT_NETWORK_CMD_PORT)
+            port = int(
+                self.config_summary().get("network_cmd_port", DEFAULT_NETWORK_CMD_PORT)
+                or DEFAULT_NETWORK_CMD_PORT
+            )
             self._udp_command(UDP_COMMANDS[normalized], port)
-            return {"ok": True, "action": normalized, "method": "retroarch-udp", "port": port}
-        bindings = self.keybindings()
-        key = bindings.get(normalized)
+            return {
+                "ok": True,
+                "action": normalized,
+                "method": "retroarch-udp",
+                "port": port,
+                "command": UDP_COMMANDS[normalized],
+                "game": state.get("game"),
+                "mode": "gaming",
+            }
+        if normalized == "rewind":
+            key = (
+                _parse_config(self.config_path).get("input_rewind")
+                or DEFAULT_REWIND_KEY
+            )
+        else:
+            key = self.keybindings().get(normalized)
         if key is None:
-            raise ValueError(f"unsupported gaming input action: {action}")
+            raise ValueError(f"unsupported gaming input action: {normalized}")
         window = self.retroarch_window()
         if window is not None:
             with suppress(TransportError):
@@ -536,7 +803,15 @@ class GamingManager:
         self._xdotool("keydown", key)
         time.sleep(hold_ms / 1000)
         self._xdotool("keyup", key)
-        return {"ok": True, "action": normalized, "method": "xdotool", "key": key, "hold_ms": hold_ms}
+        return {
+            "ok": True,
+            "action": normalized,
+            "method": "xdotool",
+            "key": key,
+            "hold_ms": hold_ms,
+            "game": state.get("game"),
+            "mode": "gaming",
+        }
 
     def _udp_command(self, command: str, port: int) -> None:
         try:
@@ -544,14 +819,19 @@ class GamingManager:
                 sock.settimeout(1.0)
                 sock.sendto(f"{command}\n".encode(), ("127.0.0.1", port))
         except OSError as error:
-            raise TransportError(f"retroarch network command failed: {error}", "UNAVAILABLE") from error
+            raise TransportError(
+                f"retroarch network command failed: {error}", "UNAVAILABLE"
+            ) from error
 
     def stop(self) -> dict[str, Any]:
         state = self.runtime_state()
         stopped = False
         if state:
             pid = int(state["pid"])
-            port = int(self.config_summary().get("network_cmd_port", DEFAULT_NETWORK_CMD_PORT) or DEFAULT_NETWORK_CMD_PORT)
+            port = int(
+                self.config_summary().get("network_cmd_port", DEFAULT_NETWORK_CMD_PORT)
+                or DEFAULT_NETWORK_CMD_PORT
+            )
             try:
                 # QUIT needs the "press again to quit" confirmation: send twice.
                 self._udp_command("QUIT", port)
@@ -604,10 +884,17 @@ class GamingManager:
             key = f"input_player1_{action}"
             if key in values:
                 summary[key] = values[key]
+        if "input_rewind" in values:
+            summary["input_rewind"] = values["input_rewind"]
         return summary
 
     def get_config(self) -> dict[str, Any]:
-        return {"ok": True, "path": str(self.config_path), "config": self.config_summary(), "keybindings": self.keybindings()}
+        return {
+            "ok": True,
+            "path": str(self.config_path),
+            "config": self.config_summary(),
+            "keybindings": self.keybindings(),
+        }
 
     def update_config(self, updates: Any) -> dict[str, Any]:
         if not isinstance(updates, dict) or not updates:
@@ -616,7 +903,9 @@ class GamingManager:
         for key, value in sorted(updates.items()):
             if key not in CONFIG_WHITELIST:
                 raise ValueError(f"config key is not writable: {key}")
-            if isinstance(value, str) and ("\n" in value or '"' in value or len(value) > 64):
+            if isinstance(value, str) and (
+                "\n" in value or '"' in value or len(value) > 64
+            ):
                 raise ValueError(f"invalid value for {key}")
             checked = CONFIG_WHITELIST[key](value)
             if checked is None:
@@ -624,7 +913,9 @@ class GamingManager:
             validated[key] = checked
         write_config(self.config_path, validated)
         return {
-            "ok": True, "path": str(self.config_path), "updated": validated,
+            "ok": True,
+            "path": str(self.config_path),
+            "updated": validated,
             "applies_on_next_launch": self.is_running(),
             "config": self.config_summary(),
         }

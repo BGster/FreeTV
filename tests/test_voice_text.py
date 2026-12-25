@@ -63,11 +63,14 @@ class VoiceTextWebTests(unittest.TestCase):
         status, page = self.request("/")
         self.assertEqual(status, 200)
         self.assertIsInstance(page, str)
+        page_with_assets = str(page) + "".join(
+            path.read_text(encoding="utf-8") for path in (ROOT / "freetv" / "static").glob("*.js")
+        )
         for needle in (
             'id="voiceText"', 'id="autoSend"', 'id="sendVoiceText"',
             "autosend", "/api/command", "compositionstart", "voiceComposing",
         ):
-            self.assertIn(needle, str(page))
+            self.assertIn(needle, page_with_assets)
 
         status, auto_page = self.request("/?autosend=1")
         self.assertEqual(status, 200)

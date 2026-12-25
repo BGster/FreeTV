@@ -389,8 +389,9 @@ class AgentWebApiTests(LinuxGatewayTestCase):
     def test_page_exposes_agent_backend_controls(self) -> None:
         code, page = self.request("/")
         self.assertEqual(code, 200)
+        combined = page + (ROOT / "freetv" / "static" / "console.js").read_text(encoding="utf-8")
         for marker in ("agentPill", "agentBackend", "agentTrace", "Pi Agent", "Magpie", "/api/agent/status"):
-            self.assertIn(marker, page)
+            self.assertIn(marker, combined)
 
 
 if __name__ == "__main__":
