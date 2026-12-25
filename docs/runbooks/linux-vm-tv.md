@@ -92,11 +92,16 @@ limactl shell --workdir /tmp freetv-linux -- systemctl status freetv-kodi --no-p
 
 宿主机浏览器打开 <http://127.0.0.1:8090>。页面是一体化 TV 控制台：左侧/上方 16:9 主屏通过 iframe 内嵌 `http://127.0.0.1:6080/vnc.html?autoconnect=true&resize=scale&view_only=false` 实时显示 Kodi 画面，提供全屏与新窗口打开按钮及连接状态提示；右侧/下方依次为：
 
-1. **实体感 TV 遥控器**：方向盘（上/下/左/右/OK）、返回、主页、信息、播放/暂停、停止、音量 -/+/静音、上一台/下一台；支持键盘方向键、Enter、Esc、Backspace 等快捷键。
-2. **真实 IPTV 频道列表**：只展示探活通过的真实网络频道（含频道名、分组、stream 类型），点击即通过 Gateway 换台；「刷新直播源」按钮调用 `POST /api/iptv/sync` 重新拉流并探活。
-3. **AI 助手（小飞）**：中文文字指令、Fcitx5 语音文本直输与 WAV 语音兜底发送后，可在主屏实时看到 Kodi 响应与通知；同时保留本地媒体/Jellyfin 列表一键播放与多轮候选（发送 `第二个`）。
+1. **实体感 TV 遥控器（Google TV Chromecast G9N9N 造型）**：修长圆角白色鹅卵石机身、顶部环形方向圆盘（上/下/左/右 + 中央 OK）、中上返回（`←`）与小飞语音 / Assistant 键、中排主页（`⌂`）与静音、快捷媒体牌键（IPTV 直播 / Jellyfin 影库 / 游戏模式）、播放暂停/停止/信息/菜单、频道与快进退、底部电源（停止播放或退出游戏待机）与输入源（TV↔游戏模式），右侧边为标志性凸起音量翘板（Vol + / Vol −，实时显示当前音量）。所有按键调用 `/api/remote`、`/api/volume` 与 `/api/gaming/*`，左侧 16:9 noVNC 实时画面同步反馈；支持方向键、Enter、Esc/Backspace、H、I、M、空格、+/- 等键盘快捷键。
+2. **三套可切换游戏手柄 UX（Xbox / Nintendo Switch / PlayStation）**：控制区切换到「游戏手柄」标签页（进入游戏模式时自动推荐切换），支持鼠标、触控（Pointer Events，按住连发/长按持续）与键盘映射（方向键/WASD + J/K/U/I + Q/E + Z/C + Enter/Backspace + M/F/R/5/9 等，可在输入框外开启「游戏键盘直通」，带键位对照浮层）；偏好保存到 `localStorage`（键 `freetv.gamepad.layout`）。三套布局均完整还原实体造型与键位映射：
+   - **Xbox**：非对称双摇杆（左摇杆在上、十字键在下），右侧 A（绿，下）/ B（红，右）/ X（蓝，左）/ Y（黄，上），中央 View / Xbox Home / Menu，顶部 LB / RB 与 LT / RT。
+   - **Nintendo Switch（Pro 手柄）**：非对称双摇杆；右侧物理位置为 B（下）/ A（右）/ Y（左）/ X（上），与 Xbox 键位互换但发给 RetroArch 的逻辑动作仍为对应 `a/b/x/y`；中央 `−`（Select）/ Capture / Home / `+`（Start），顶部 L / R 与 ZL / ZR（映射为 `l2`/`r2`）。
+   - **PlayStation（DualSense / DualShock）**：对称下置双摇杆；右侧 ✕（下，蓝）/ ○（右，红）/ □（左，粉）/ △（上，绿），中央 Create / Touchpad（Select 快捷菜单）/ PS Home / Options，顶部 L1 / R1 与 L2 / R2。
+   - **HTML5 Gamepad API 物理手柄转发**：自动轮询 `navigator.getGamepads()`，有实体手柄时在界面显示「已检测到实体手柄 · <id>」并把面键/肩键/方向键/摇杆转发到 `/api/gaming/input`，无实体手柄时静默无报错。
+3. **真实 IPTV 频道列表**：只展示探活通过的真实网络频道（含频道名、分组、stream 类型），点击即通过 Gateway 换台；「刷新直播源」按钮调用 `POST /api/iptv/sync` 重新拉流并探活。
+4. **AI 助手（小飞）**：中文文字指令、Fcitx5 语音文本直输与 WAV 语音兜底发送后，可在主屏实时看到 Kodi 响应与通知；同时保留本地媒体/Jellyfin 列表一键播放与多轮候选（发送 `第二个`）。
 
-页面无外部 JS/CSS 资源（noVNC 静态资源由 VM 本地 6080 提供），默认只绑定宿主机 loopback，因此其他设备需自行建立受控 SSH 隧道。
+前端按模块拆分：`freetv/web.html` 只保留语义化结构，样式在 `/static/console.css`，脚本在 `/static/console.js`、`/static/remote-g9n9n.js`、`/static/gamepad-ux.js`，由 `freetv/web.py` 的 `/static/<filename>` 路由只读提供（严格防路径穿越，返回正确 Content-Type 与 `X-Content-Type-Options: nosniff`）。页面无第三方外部 JS/CSS 资源（noVNC 静态资源由 VM 本地 6080 提供），默认只绑定宿主机 loopback，因此其他设备需自行建立受控 SSH 隧道。
 
 页面还提供「语音文本直输（Fcitx5）」区：在桌面环境用 Fcitx5 + `fcitx5-voice-input` 把豆包语音识别文本上屏到文本框（或直接键入），按 Enter 发送到 `/api/command`；勾选「自动发送」或访问 `/?autosend=1` 后，停止输入约 0.8 秒自动提交。默认关闭自动发送，避免误触发。
 
@@ -236,7 +241,7 @@ curl -s -X POST http://127.0.0.1:8090/api/gaming/stop
 ```
 
 - **核心与游戏**：核心来自 apt（`libretro-nestopia/gambatte/mgba/snes9x/genesisplusgx`，路径 `/usr/lib/aarch64-linux-gnu/libretro/`）；ROM 只认 `/var/lib/freetv/games/` 下的白名单后缀（`.nes/.gba/.sfc/...`）。首版权游戏是仓库 `scripts/make-homebrew-rom.py` 生成的自制开源 NES homebrew ROM（`freetv-homebrew.nes`，方向键移动角色、A 键换背景色），零第三方版权。
-- **输入双通道**：游戏键位（up/down/left/right/a/b/x/y/l/r/start/select）经 `xdotool` XTEST 注入；系统动作（`pause/menu/reset/save_state/load_state/fast_forward/screenshot`）走 RetroArch UDP 网络命令（`network_cmd_port=55355`）。`POST /api/gaming/input` 的 `action` 即上述名称。
+- **输入双通道**：游戏键位（up/down/left/right/a/b/x/y/l/r/l2/r2/l3/r3/start/select）经 `xdotool` XTEST 注入；系统动作（`pause/menu/home/reset/save_state/load_state/fast_forward/screenshot`）走 RetroArch UDP 网络命令（`network_cmd_port=55355`）。`POST /api/gaming/input` 的 `action` 既接受上述标准动作名，也接受布局无关别名（`lt/zl→l2`、`rt/zr→r2`、`lb/l1→l`、`rb/r1→r`、`fastForward→fast_forward`、`rewind`、`saveState/loadState`、`home` 等），并支持动作数组批量提交（返回 `method=batch`、`actions` 与逐项 `results`）。
 - **配置托管**：`retroarch.cfg` 位于 `/var/lib/freetv/.config/retroarch/`，已设 `config_save_on_exit=false`（RetroArch 退出会整文件重写配置，必须关闭才不会被覆盖）。无 GPU 调优：`video_driver=gl`（实测 `sdl2` 在无 WM 的 Xvfb 下只创建 1x1 窗口、`vulkan` 无 ICD）、关垂直同步/平滑、低延迟音频。Web/CLI 只能改白名单键（驱动/宽高比/垂直同步/平滑/帧延迟/刷新率/网络命令端口等），并持久化回文件。
 - **诊断**：`freetv doctor` 新增 `retroarch`（安装与版本）与 `retroarch_cores`（核心/游戏数量）两项可选检查。
 

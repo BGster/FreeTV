@@ -244,13 +244,15 @@ class RemoteWebApiTests(unittest.TestCase):
 
     def test_console_markup_embeds_novnc_remote_and_keyboard(self) -> None:
         html = (ROOT / "freetv/web.html").read_text(encoding="utf-8")
+        assets = "".join(path.read_text(encoding="utf-8") for path in (ROOT / "freetv" / "static").glob("*.js"))
+        combined = html + assets
         for needle in (
             'id="tvFrame"', ":6080/vnc.html?autoconnect=true&resize=scale&view_only=false",
             'data-remote="up"', 'data-remote="select"', 'data-remote="home"', 'data-remote="mute"',
             'id="syncBtn"', "/api/remote", "/api/iptv/sync", "ArrowUp", "Escape",
             'id="voiceText"', 'id="wavFile"', "小飞，播放流浪地球",
         ):
-            self.assertIn(needle, html)
+            self.assertIn(needle, combined)
 
 
 if __name__ == "__main__":

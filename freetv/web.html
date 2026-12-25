@@ -4,236 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FreeTV · Linux TV 控制台</title>
-<style>
-:root {
-  --bg: #080d14;
-  --panel: #101823;
-  --panel-2: #152132;
-  --line: #223349;
-  --text: #eaf2ff;
-  --muted: #8da2bd;
-  --accent: #35d0ff;
-  --accent-2: #ffb84d;
-  --ok: #48e58a;
-  --danger: #ff6b7a;
-  --remote: #1c2b3f;
-  --remote-hi: #2b405c;
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  color: var(--text);
-  background: radial-gradient(circle at 20% 0%, #10263a 0, var(--bg) 46%);
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
-  min-height: 100vh;
-}
-button, textarea, input { font: inherit; }
-button { cursor: pointer; }
-.topbar {
-  display: flex; align-items: center; justify-content: space-between; gap: 16px;
-  padding: 14px 22px; border-bottom: 1px solid var(--line);
-  background: rgba(8, 13, 20, 0.86); position: sticky; top: 0; z-index: 20;
-  backdrop-filter: blur(10px);
-}
-.brand { display: flex; align-items: center; gap: 12px; font-weight: 700; letter-spacing: .4px; }
-.brand-logo {
-  width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
-  background: linear-gradient(135deg, var(--accent), #5b7cff); color: #041019; font-size: 18px;
-}
-.brand small { display: block; color: var(--muted); font-weight: 400; font-size: 11px; }
-.chips { display: flex; flex-wrap: wrap; gap: 8px; }
-.chip {
-  display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px;
-  border: 1px solid var(--line); background: var(--panel); color: var(--muted); font-size: 12px;
-}
-.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
-.dot.on { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
-.dot.warn { background: var(--accent-2); }
-.layout {
-  display: grid; grid-template-columns: minmax(0, 1fr) 430px; gap: 18px;
-  padding: 18px 22px 28px; max-width: 1600px; margin: 0 auto;
-}
-.stage { min-width: 0; display: flex; flex-direction: column; gap: 14px; }
-.tv-frame {
-  position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000;
-  border: 1px solid #29405c; border-radius: 14px; overflow: hidden;
-  box-shadow: 0 24px 70px rgba(0, 0, 0, .55), 0 0 0 1px rgba(53, 208, 255, .08) inset;
-}
-.tv-frame iframe { width: 100%; height: 100%; border: 0; display: block; background: #000; }
-.tv-frame:fullscreen { border-radius: 0; border: 0; background: #000; }
-.tv-overlay {
-  position: absolute; inset: 0; pointer-events: none; display: flex; flex-direction: column;
-  justify-content: space-between; padding: 14px;
-  background: linear-gradient(180deg, rgba(0, 0, 0, .55), transparent 22%, transparent 76%, rgba(0, 0, 0, .7));
-}
-.overlay-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.live-badge {
-  display: inline-flex; align-items: center; gap: 7px; padding: 6px 11px; border-radius: 8px;
-  background: rgba(8, 13, 20, .78); border: 1px solid rgba(255, 255, 255, .14);
-  font-size: 13px; font-weight: 600; color: #fff; max-width: 70%; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap;
-}
-.live-badge .pulse {
-  width: 8px; height: 8px; border-radius: 50%; background: var(--danger);
-  animation: pulse 1.6s infinite;
-}
-@keyframes pulse { 50% { opacity: .35; } }
-.overlay-actions { display: flex; gap: 8px; pointer-events: auto; }
-.overlay-btn {
-  border: 1px solid rgba(255, 255, 255, .18); background: rgba(8, 13, 20, .78); color: #fff;
-  padding: 7px 11px; border-radius: 9px; font-size: 12px;
-}
-.overlay-btn:hover { background: rgba(31, 54, 78, .95); }
-.vnc-hint {
-  pointer-events: none; align-self: flex-start; font-size: 11px; color: #d8e8ff;
-  background: rgba(8, 13, 20, .72); padding: 4px 8px; border-radius: 6px;
-}
-.nowplaying {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--panel);
-}
-.nowplaying-main { min-width: 0; }
-.nowplaying .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .12em; }
-.nowplaying .title {
-  margin-top: 5px; font-size: 20px; font-weight: 700; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap;
-}
-.nowplaying .meta { margin-top: 4px; color: var(--muted); font-size: 12px; }
-.state-pill {
-  flex: none; padding: 7px 12px; border-radius: 999px; font-size: 12px;
-  border: 1px solid #2c425d; background: #0f2235; color: #bfe8ff;
-}
-.state-pill.playing { border-color: rgba(72, 229, 138, .45); color: var(--ok); }
-.state-pill.paused { border-color: rgba(255, 184, 77, .45); color: var(--accent-2); }
-.state-pill.switching { border-color: rgba(96, 165, 250, .55); color: #7cb7ff; animation: switching-pulse 1.2s ease-in-out infinite; }
-@keyframes switching-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
-.panel {
-  border: 1px solid var(--line); background: linear-gradient(180deg, var(--panel-2), var(--panel));
-  border-radius: 16px; padding: 14px 16px;
-}
-.panel h2 {
-  margin: 0 0 12px; font-size: 13px; letter-spacing: .08em; color: var(--muted);
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-}
-.panel h2 .hint { font-size: 11px; font-weight: 400; letter-spacing: 0; }
-.controls { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
-.remote-shell {
-  display: grid; grid-template-columns: 168px 1fr; gap: 14px; align-items: center;
-  padding: 12px; border-radius: 14px; background: linear-gradient(145deg, #1d2c3f, #0e1724);
-  border: 1px solid #2c425d; box-shadow: 0 14px 30px rgba(0, 0, 0, .28) inset;
-}
-.dpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.remote-btn {
-  border: 1px solid #38516f; border-radius: 12px; background: linear-gradient(180deg, var(--remote-hi), var(--remote));
-  color: var(--text); padding: 10px 7px; font-size: 12px; font-weight: 600; line-height: 1.15;
-  box-shadow: 0 3px 0 #0a111b, 0 5px 12px rgba(0, 0, 0, .3);
-  transition: transform .05s ease, box-shadow .05s ease, background .12s ease;
-  user-select: none;
-}
-.remote-btn:hover { background: linear-gradient(180deg, #35506f, #22344a); }
-.remote-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #0a111b; }
-.remote-btn.small { padding: 8px 6px; font-size: 11px; }
-.remote-btn.round { border-radius: 50%; aspect-ratio: 1; padding: 8px; font-size: 15px; }
-.remote-btn.ok {
-  border-radius: 50%; aspect-ratio: 1; background: linear-gradient(180deg, #2a8f8a, #135d63);
-  border-color: #45c9c0; font-size: 14px;
-}
-.remote-btn.accent { color: #c8f5ff; border-color: #2b6f8a; }
-.remote-btn.warn { color: #ffd9a3; border-color: #7a5a2f; }
-.dpad-empty { visibility: hidden; }
-.remote-side { display: flex; flex-direction: column; gap: 7px; }
-.remote-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
-.remote-grid.three { grid-template-columns: repeat(3, 1fr); }
-.remote-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 7px; }
-.remote-row.wide { grid-template-columns: repeat(2, 1fr); }
-.sync-btn {
-  border: 1px solid #2f7f9e; background: #103549; color: #d2f5ff; border-radius: 9px;
-  padding: 6px 10px; font-size: 12px;
-}
-.sync-btn:disabled { opacity: .55; cursor: wait; }
-.sync-status { margin-top: 8px; color: var(--muted); font-size: 12px; line-height: 1.5; min-height: 18px; }
-.channel-list { display: flex; flex-direction: column; gap: 6px; max-height: 262px; overflow: auto; padding-right: 3px; }
-.channel-item {
-  width: 100%; display: grid; grid-template-columns: 28px 1fr auto; align-items: center; gap: 9px;
-  text-align: left; border: 1px solid transparent; border-radius: 10px; padding: 9px 10px;
-  background: #0d1724; color: var(--text);
-}
-.channel-item:hover { border-color: #315578; background: #122236; }
-.channel-item.active { border-color: var(--accent); background: #0f3146; }
-.channel-index { color: var(--muted); font-size: 11px; text-align: center; }
-.channel-name { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.channel-group { color: var(--muted); font-size: 11px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.stream-tag {
-  font-size: 10px; text-transform: uppercase; color: #b9d8ee; border: 1px solid #31506c;
-  border-radius: 5px; padding: 2px 5px; background: #102033;
-}
-.stream-tag.latency-fast { color: #6ee7a0; border-color: rgba(72, 229, 138, .45); }
-.stream-tag.latency-mid { color: #ffcf6b; border-color: rgba(255, 184, 77, .45); }
-.stream-tag.latency-slow { color: #ff8f8f; border-color: rgba(255, 110, 110, .45); }
-.empty-hint { color: var(--muted); font-size: 12px; line-height: 1.6; padding: 10px; border: 1px dashed #2c4058; border-radius: 10px; }
-details { margin-top: 10px; }
-summary { cursor: pointer; color: var(--muted); font-size: 12px; }
-.media-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.media-chip {
-  border: 1px solid #2c425d; background: #0d1724; color: var(--text); border-radius: 8px;
-  padding: 6px 9px; font-size: 12px;
-}
-.assistant-log {
-  display: flex; flex-direction: column; gap: 6px; max-height: 180px; overflow: auto;
-  margin-bottom: 10px; padding-right: 2px;
-}
-.agent-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
-.agent-pill {
-  display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px;
-  border: 1px solid #2c6f8a; background: #102534; color: #bde7ff; font-size: 11px;
-}
-.agent-bar select {
-  border: 1px solid #2c425d; background: #0d1724; color: var(--text); border-radius: 8px;
-  padding: 5px 8px; font-size: 12px;
-}
-#agentTrace { margin-bottom: 8px; min-height: 14px; }
-.msg { padding: 8px 10px; border-radius: 10px; font-size: 12px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; }
-.msg.user { align-self: flex-end; background: #17354b; border: 1px solid #2a5d80; max-width: 90%; }
-.msg.ai { align-self: flex-start; background: #0d1724; border: 1px solid #25384f; max-width: 96%; }
-.msg.sys { color: var(--muted); }
-.assistant-input { display: flex; gap: 8px; }
-textarea {
-  width: 100%; resize: vertical; min-height: 44px; border-radius: 10px; border: 1px solid #2c425d;
-  background: #0a131e; color: var(--text); padding: 9px 10px; outline: none;
-}
-textarea:focus, input[type="text"]:focus { border-color: var(--accent); }
-.send-btn {
-  border: 1px solid #2f7f9e; background: linear-gradient(180deg, #1d6f92, #12485f); color: #fff;
-  border-radius: 10px; padding: 9px 14px; font-weight: 600; white-space: nowrap;
-}
-.send-btn.secondary { background: #17283b; border-color: #34506d; color: #d5e7ff; }
-.small-btn {
-  border: 1px solid #34506d; background: #17283b; color: #d5e7ff; border-radius: 8px;
-  padding: 6px 10px; font-size: 12px;
-}
-.quick-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.voice-block { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
-.voice-label { color: var(--muted); font-size: 11px; margin-bottom: 6px; }
-.voice-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 7px; }
-.checkbox-label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
-#response { font-size: 12px; color: var(--muted); line-height: 1.5; margin-top: 8px; }
-#toast {
-  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%) translateY(20px);
-  background: #10293b; color: #e5f7ff; border: 1px solid #3784a5; border-radius: 10px;
-  padding: 9px 14px; font-size: 13px; opacity: 0; pointer-events: none; transition: all .18s ease;
-  z-index: 100; max-width: 80vw;
-}
-#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-@media (max-width: 1120px) {
-  .layout { grid-template-columns: 1fr; }
-  .controls { order: 2; }
-}
-@media (max-width: 520px) {
-  .layout { padding: 12px; }
-  .topbar { padding: 10px 12px; }
-  .remote-shell { grid-template-columns: 148px 1fr; }
-}
-</style>
+<link rel="stylesheet" href="/static/console.css">
 </head>
 <body>
 <header class="topbar">
@@ -280,45 +51,130 @@ textarea:focus, input[type="text"]:focus { border-color: var(--accent); }
   </section>
 
   <aside class="controls">
-    <section class="panel">
-      <h2>实体感 TV 遥控器 <span class="hint">键盘方向键 / Enter / Esc 也可遥控</span></h2>
-      <div class="remote-shell">
-        <div class="dpad" aria-label="方向键">
-          <span class="dpad-empty"></span>
-          <button class="remote-btn round" type="button" data-remote="up" title="上">▲</button>
-          <span class="dpad-empty"></span>
-          <button class="remote-btn round" type="button" data-remote="left" title="左">◀</button>
-          <button class="remote-btn ok" type="button" data-remote="select" title="确认">OK</button>
-          <button class="remote-btn round" type="button" data-remote="right" title="右">▶</button>
-          <span class="dpad-empty"></span>
-          <button class="remote-btn round" type="button" data-remote="down" title="下">▼</button>
-          <span class="dpad-empty"></span>
-        </div>
-        <div class="remote-side">
-          <div class="remote-grid three">
-            <button class="remote-btn small" type="button" data-remote="back">返回</button>
-            <button class="remote-btn small" type="button" data-remote="home">主页</button>
-            <button class="remote-btn small" type="button" data-remote="info">信息</button>
+    <section class="panel controller-panel">
+      <h2>
+        <span>控制器 <span class="hint" id="controllerHint">G9N9N 遥控器 · 三套主机手柄</span></span>
+        <span class="view-tabs" role="tablist" aria-label="控制器视图">
+          <button class="view-tab active" id="tabRemote" type="button" role="tab" aria-selected="true" data-view="remote">遥控器</button>
+          <button class="view-tab" id="tabGamepad" type="button" role="tab" aria-selected="false" data-view="gamepad">游戏手柄</button>
+        </span>
+      </h2>
+
+      <div class="controller-view" id="remoteView">
+        <div class="g9n9n-stage">
+          <div class="g9n9n-body" aria-label="Google TV Chromecast 遥控器 G9N9N">
+            <div class="g9-top">
+              <div class="dpad-ring" role="group" aria-label="环形方向键">
+                <span class="ring-track" aria-hidden="true"></span>
+                <button class="ring-btn up" type="button" data-remote="up" data-repeat="up" aria-label="上" title="上">▲</button>
+                <button class="ring-btn right" type="button" data-remote="right" data-repeat="right" aria-label="右" title="右">▶</button>
+                <button class="ring-btn down" type="button" data-remote="down" data-repeat="down" aria-label="下" title="下">▼</button>
+                <button class="ring-btn left" type="button" data-remote="left" data-repeat="left" aria-label="左" title="左">◀</button>
+                <button class="ring-ok" type="button" data-remote="select" aria-label="确认" title="OK / 确认">OK</button>
+              </div>
+            </div>
+
+            <div class="g9-row two">
+              <button class="pill-key nav-key" type="button" data-remote="back" title="返回（键盘 Esc / Backspace）">
+                <span class="key-glyph">←</span><span class="key-label">返回</span>
+              </button>
+              <button class="pill-key nav-key voice-key" type="button" id="assistantKey" title="小飞语音 / AI 指令">
+                <span class="key-glyph">✦</span><span class="key-label">小飞语音</span>
+              </button>
+            </div>
+
+            <div class="g9-row two">
+              <button class="pill-key nav-key" type="button" data-remote="home" title="主页（键盘 H）">
+                <span class="key-glyph">⌂</span><span class="key-label">主页</span>
+              </button>
+              <button class="pill-key nav-key" type="button" id="muteKey" data-remote="mute" title="静音（键盘 M）">
+                <span class="key-glyph">MUTE</span><span class="key-label">静音</span>
+              </button>
+            </div>
+
+            <div class="g9-quick" role="group" aria-label="媒体快捷牌键">
+              <button class="quick-card" type="button" id="quickIptv" data-jump="iptv"><span class="quick-dot iptv"></span>IPTV 直播</button>
+              <button class="quick-card" type="button" id="quickJellyfin" data-jump="jellyfin"><span class="quick-dot jellyfin"></span>Jellyfin 影库</button>
+              <button class="quick-card" type="button" id="quickGaming" data-jump="gaming"><span class="quick-dot gaming"></span>游戏模式</button>
+            </div>
+
+            <div class="g9-media" role="group" aria-label="媒体播放控制">
+              <button class="media-key" type="button" data-remote="play_pause" title="播放 / 暂停（空格）"><b>▶Ⅱ</b><span>播放</span></button>
+              <button class="media-key" type="button" data-remote="stop" title="停止"><b>■</b><span>停止</span></button>
+              <button class="media-key" type="button" data-remote="info" title="信息（I）"><b>ⓘ</b><span>信息</span></button>
+              <button class="media-key" type="button" data-remote="context_menu" title="上下文菜单"><b>☰</b><span>菜单</span></button>
+            </div>
+
+            <div class="g9-channels" role="group" aria-label="频道与快进退">
+              <button class="mini-key" type="button" id="prevChannel" title="上一台">‹ 上一台</button>
+              <button class="mini-key" type="button" id="nextChannel" title="下一台">下一台 ›</button>
+              <button class="mini-key" type="button" data-remote="seek_backward" title="快退 10 秒">« 10s</button>
+              <button class="mini-key" type="button" data-remote="seek_forward" title="快进 10 秒">10s »</button>
+            </div>
+
+            <div class="g9-row two g9-bottom">
+              <button class="pill-key system-key" type="button" id="powerBtn" title="电源 / 休眠：停止播放或退出游戏">
+                <span class="key-glyph">⏻</span><span class="key-label">电源 · 待机</span>
+              </button>
+              <button class="pill-key system-key" type="button" id="inputBtn" title="输入源：TV ↔ 游戏模式">
+                <span class="key-glyph">⇄</span><span class="key-label">输入源 TV⇄游戏</span>
+              </button>
+            </div>
+
+            <div class="g9-brand">Chromecast <span>Google TV</span></div>
           </div>
-          <div class="remote-grid">
-            <button class="remote-btn small" type="button" data-remote="play_pause">播放/暂停</button>
-            <button class="remote-btn small" type="button" data-remote="stop">停止</button>
-            <button class="remote-btn small" type="button" data-remote="seek_backward">快退 10s</button>
-            <button class="remote-btn small" type="button" data-remote="seek_forward">快进 10s</button>
-            <button class="remote-btn small accent" type="button" data-remote="context_menu">菜单</button>
+
+          <div class="volume-rocker" role="group" aria-label="右侧边音量翘板">
+            <button class="rocker-key plus" type="button" id="volumeUp" title="音量 +（键盘 +）" aria-label="音量加">＋</button>
+            <button class="rocker-key minus" type="button" id="volumeDown" title="音量 −（键盘 −）" aria-label="音量减">−</button>
+            <div class="rocker-readout"><span id="volumeLevel">VOL 30</span></div>
           </div>
         </div>
+        <div class="g9-hint">键盘：方向键 / Enter / Esc / H / I / M / 空格 / + / − · 右侧翘板为 G9N9N 标志性侧边音量键</div>
       </div>
-      <div class="remote-row">
-        <button class="remote-btn small" type="button" id="prevChannel">上一台</button>
-        <button class="remote-btn small" type="button" id="nextChannel">下一台</button>
-        <button class="remote-btn small" type="button" id="volumeDown">音量 −</button>
-        <button class="remote-btn small" type="button" id="volumeUp">音量 +</button>
-        <button class="remote-btn small warn" type="button" data-remote="mute">静音切换</button>
+
+      <div class="controller-view" id="gamepadView" hidden>
+        <div class="pad-toolbar">
+          <div class="layout-switch" role="group" aria-label="手柄布局切换">
+            <button class="layout-btn active" type="button" data-layout="xbox" aria-pressed="true">Xbox</button>
+            <button class="layout-btn" type="button" data-layout="switch" aria-pressed="false">Switch</button>
+            <button class="layout-btn" type="button" data-layout="playstation" aria-pressed="false">PlayStation</button>
+          </div>
+          <label class="checkbox-label pad-kb-toggle"><input type="checkbox" id="keyboardGameToggle"> 游戏键盘直通</label>
+          <button class="small-btn" type="button" id="keyHintToggle">键位对照</button>
+        </div>
+        <div class="pad-link-row">
+          <span class="pad-chip" id="gamepadDetected">未检测到实体手柄</span>
+          <span class="pad-chip" id="gamepadLayoutLabel">Xbox 布局</span>
+          <span class="pad-chip" id="gamepadLastAction">等待输入</span>
+        </div>
+        <div class="pad-key-overlay" id="keyHintOverlay" hidden>
+          <div><kbd>↑↓←→</kbd> / <kbd>W A S D</kbd> 方向</div>
+          <div><kbd>J</kbd> A / ✕ · <kbd>K</kbd> B / ○ · <kbd>U</kbd> X / □ · <kbd>I</kbd> Y / △</div>
+          <div><kbd>Q</kbd> L/LB/L1 · <kbd>E</kbd> R/RB/R1 · <kbd>Z</kbd> L2/LT/ZL · <kbd>C</kbd> R2/RT/ZR</div>
+          <div><kbd>Enter</kbd> Start · <kbd>Backspace</kbd> Select · <kbd>M</kbd> Home/Menu</div>
+          <div><kbd>F</kbd> 快进 · <kbd>R</kbd> 倒带 · <kbd>5</kbd> 存档 · <kbd>9</kbd> 读档</div>
+        </div>
+        <div class="pad-shell" id="gamepadShell" data-layout="xbox">
+          <div class="pad-shoulders" id="padShoulders"></div>
+          <div class="pad-main">
+            <div class="pad-side left">
+              <div class="stick-zone" id="padLeftStick" data-stick="left"></div>
+              <div class="dpad-cluster" id="padDpad" aria-label="十字键"></div>
+            </div>
+            <div class="pad-center" id="padCenter"></div>
+            <div class="pad-side right">
+              <div class="face-cluster" id="padFaces" aria-label="动作键"></div>
+              <div class="stick-zone" id="padRightStick" data-stick="right"></div>
+            </div>
+          </div>
+          <div class="pad-utilities" id="padUtilities" aria-label="系统与模拟器快捷键"></div>
+        </div>
+        <div class="pad-hint">支持鼠标拖动摇杆（超死区映射方向）、按压保持、键盘直通与 HTML5 Gamepad 实体手柄自动转发。</div>
       </div>
     </section>
 
-    <section class="panel">
+    <section class="panel" id="iptvPanel">
       <h2>
         <span>真实 IPTV 频道 <span id="channelCount">0</span></span>
         <button class="sync-btn" id="syncBtn" type="button">刷新直播源</button>
@@ -329,9 +185,13 @@ textarea:focus, input[type="text"]:focus { border-color: var(--accent); }
         <summary>本地媒体 <span id="mediaCount">0</span></summary>
         <div class="media-list" id="mediaList"></div>
       </details>
+      <details open id="jellyfinDetails">
+        <summary>Jellyfin 影库 <span id="jellyfinCount">0</span></summary>
+        <div class="media-list" id="jellyfinList"></div>
+      </details>
     </section>
 
-    <section class="panel">
+    <section class="panel" id="gamingPanel">
       <h2>
         <span>游戏模式 <span class="hint" id="gamingMode">检测中…</span></span>
         <button class="sync-btn" id="gamingStopBtn" type="button">返回电视</button>
@@ -345,16 +205,6 @@ textarea:focus, input[type="text"]:focus { border-color: var(--accent); }
         <summary>核心与游戏库 <span id="gamingCount">0 核心 / 0 游戏</span></summary>
         <div class="media-list" id="gamingLibrary"></div>
       </details>
-      <div class="remote-row" aria-label="游戏手柄按键">
-        <button class="remote-btn small" type="button" data-ginput="up">▲</button>
-        <button class="remote-btn small" type="button" data-ginput="left">◀</button>
-        <button class="remote-btn small accent" type="button" data-ginput="a">A</button>
-        <button class="remote-btn small" type="button" data-ginput="b">B</button>
-        <button class="remote-btn small" type="button" data-ginput="right">▶</button>
-        <button class="remote-btn small" type="button" data-ginput="down">▼</button>
-        <button class="remote-btn small" type="button" data-ginput="start">Start</button>
-        <button class="remote-btn small" type="button" data-ginput="select">Select</button>
-      </div>
       <details id="gamingConfigDetails">
         <summary>性能与显示配置</summary>
         <div class="remote-row">
@@ -380,7 +230,7 @@ textarea:focus, input[type="text"]:focus { border-color: var(--accent); }
       </details>
     </section>
 
-    <section class="panel">
+    <section class="panel" id="assistantPanel">
       <h2>AI 助手 · 小飞 <span class="hint">文字 / Fcitx5 语音直输 / WAV 兜底</span></h2>
       <div class="agent-bar">
         <span class="agent-pill" id="agentPill">Agent 运行时检测中…</span>
@@ -423,718 +273,8 @@ textarea:focus, input[type="text"]:focus { border-color: var(--accent); }
 </main>
 <div id="toast" role="status" aria-live="polite"></div>
 
-<script>
-const $ = id => document.getElementById(id);
-const sessionId = "web-" + Math.random().toString(36).slice(2, 10);
-const remoteLabels = {
-  up: "上", down: "下", left: "左", right: "右", select: "确认", back: "返回",
-  home: "主页", info: "信息", context_menu: "菜单", play_pause: "播放/暂停",
-  stop: "停止", mute: "静音", seek_forward: "快进", seek_backward: "快退",
-  play: "播放", pause: "暂停"
-};
-const vncUrl = location.protocol + "//" + location.hostname +
-  ":6080/vnc.html?autoconnect=true&resize=scale&view_only=false&quality=6&compression=2";
-
-let channels = [];
-let mediaItems = [];
-let currentChannelIndex = -1;
-let currentVolume = 30;
-let toastTimer = null;
-const agentLabels = { auto: "Auto", orca: "Orca", pi: "Pi Agent", magpie: "Magpie", rules: "Rules" };
-
-async function refreshAgent() {
-  try {
-    const status = await api("/api/agent/status");
-    const select = $("agentBackend");
-    ["auto", "orca", "pi", "magpie", "rules"].forEach(name => {
-      const option = select.querySelector('option[value="' + name + '"]');
-      const probe = status.backends && status.backends[name];
-      const available = name === "auto" || name === "rules" || Boolean(probe && probe.available);
-      option.textContent = (agentLabels[name] || name) + (available ? "" : " (未安装)");
-    });
-    select.value = status.configured_backend;
-    const configured = agentLabels[status.configured_backend] || status.configured_backend;
-    const active = agentLabels[status.active_backend] || status.active_backend;
-    $("agentPill").textContent = "Agent · " + configured + " → " + active + " · MCP " + status.mcp_tool_count + " 工具";
-    $("agentPill").title = Object.keys(status.backends || {}).map(name =>
-      name + ": " + (status.backends[name].available ? "可用" : (status.backends[name].detail || "不可用"))
-    ).join("\n");
-  } catch (error) {
-    $("agentPill").textContent = "Agent 状态不可用";
-  }
-}
-
-function agentTrace(result) {
-  const planner = result.planner || {};
-  const requested = planner.requested || "-";
-  const used = planner.used || "-";
-  let text = "后端：" + (agentLabels[used] || used);
-  if (requested !== used) text += "（请求 " + (agentLabels[requested] || requested) + "）";
-  if (planner.fallback_reason) text += " · 降级：" + planner.fallback_reason;
-  const tools = (result.results || []).map(item => item.tool + (item.ok ? " ✓" : " ✗"));
-  if (tools.length) text += " · 工具：" + tools.join("、");
-  return text;
-}
-
-async function api(path, body) {
-  const options = body ? {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body)
-  } : {};
-  const response = await fetch(path, options);
-  return response.json();
-}
-
-function toast(text) {
-  const node = $("toast");
-  node.textContent = text;
-  node.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => node.classList.remove("show"), 2200);
-}
-
-function logMessage(role, text) {
-  const node = document.createElement("div");
-  node.className = "msg " + role;
-  node.textContent = text;
-  const log = $("assistantLog");
-  log.appendChild(node);
-  while (log.children.length > 12) log.removeChild(log.firstChild);
-  log.scrollTop = log.scrollHeight;
-}
-
-function showResponse(text) {
-  $("response").textContent = text;
-  logMessage("ai", text);
-}
-
-function candidatesText(result) {
-  const media = (result.results || []).find(item => item.tool === "media.search_play" && item.ok);
-  if (!media) return "";
-  if (media.result.status === "playing") return "正在播放 " + media.result.playback.title;
-  if (media.result.status === "candidates_required") {
-    return media.result.candidates.map(item => item.index + ". " + item.title).join("  ") + "；发送“第N个”选择。";
-  }
-  return "";
-}
-
-function describe(result) {
-  if (result.response) {
-    const extra = candidatesText(result);
-    return extra && result.response.indexOf("候选") >= 0 ? result.response + "\n" + extra : result.response;
-  }
-  if (result.observation) {
-    const page = result.observation.page || {};
-    return page.state === "playing" ? "正在播放 " + (page.title || "")
-      : page.state === "paused" ? "已暂停 " + (page.title || "") : "Kodi 空闲";
-  }
-  const item = result.results && result.results[0];
-  const error = result.error || (item && item.error);
-  if (error && error.code === "CONFIRM_REQUIRED") {
-    return "需要本机终端确认（30 秒内有效），确认码：" + (error.details && error.details.confirm_id);
-  }
-  if (error) return "未执行：" + error.code + (error.message ? " · " + error.message : "");
-  if (item && item.result && item.result.volume !== undefined) {
-    return "音量已调整为 " + item.result.volume;
-  }
-  if (result.remote) {
-    return "遥控 " + (remoteLabels[result.action] || result.action) + " → " + (result.remote.result || "OK");
-  }
-  const mediaText = candidatesText(result);
-  if (mediaText) return mediaText;
-  return result.ok ? "完成" : "未完成，请查看审计";
-}
-
-function updateNowPlaying(title, state, meta) {
-  if (title) $("playingTitle").textContent = title;
-  if (state) {
-    const label = state === "playing" ? "PLAYING" : state === "paused" ? "PAUSED" : state === "switching" ? "SWITCHING…" : "IDLE";
-    $("playingState").textContent = label;
-    $("playingState").className = "state-pill " + (state || "");
-  }
-  if (meta !== undefined) $("playingMeta").textContent = meta;
-}
-
-function connectScreen() {
-  $("vncStatus").textContent = "noVNC :6080 连接中…";
-  $("vncDot").className = "dot warn";
-  $("tvFrame").src = vncUrl;
-}
-$("tvFrame").addEventListener("load", () => {
-  $("vncStatus").textContent = "实时画面 · noVNC :6080";
-  $("vncDot").className = "dot on";
-});
-$("tvFrame").addEventListener("error", () => {
-  $("vncStatus").textContent = "noVNC :6080 连接失败";
-  $("vncDot").className = "dot";
-});
-$("reconnectBtn").onclick = () => {
-  connectScreen();
-  $("tvFrame").src = vncUrl + "&t=" + Date.now();
-};
-$("openWindowBtn").onclick = () => {
-  const link = document.createElement("a");
-  link.href = vncUrl;
-  link.target = "_blank";
-  link.rel = "noopener noreferrer";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-};
-$("fullscreenBtn").onclick = () => {
-  const target = $("tvFrameWrap");
-  if (target.requestFullscreen) target.requestFullscreen().catch(() => toast("无法进入全屏"));
-};
-
-async function sendRemote(action) {
-  const label = remoteLabels[action] || action;
-  try {
-    const result = await api("/api/remote", { action, session_id: sessionId });
-    if (!result.ok) {
-      toast("遥控失败：" + describe(result));
-      return;
-    }
-    const output = result.remote || {};
-    toast("遥控 " + label + " → " + (output.result || "OK"));
-    if (action === "stop") {
-      updateNowPlaying("", "idle", "已停止播放");
-    }
-  } catch (error) {
-    toast("遥控失败：" + error.message);
-  }
-}
-document.querySelectorAll("[data-remote]").forEach(button => {
-  button.addEventListener("click", () => sendRemote(button.dataset.remote));
-});
-
-async function adjustVolume(delta) {
-  const target = Math.max(0, Math.min(100, currentVolume + delta));
-  if (target === currentVolume) return toast("音量已在边界");
-  try {
-    const result = await api("/api/tool", {
-      tool: "device.set_volume",
-      arguments: { volume: target, stream: "media" },
-      session_id: sessionId
-    });
-    const item = result.results && result.results[0];
-    if (item && item.ok) {
-      currentVolume = item.result.volume;
-      toast("音量 " + currentVolume);
-    } else {
-      const error = result.error || (item && item.error);
-      toast(error && error.code === "CONFIRM_REQUIRED" ? "音量超过 80，需要本机终端确认" : "音量设置失败：" + describe(result));
-    }
-  } catch (error) {
-    toast("音量设置失败：" + error.message);
-  }
-}
-$("volumeDown").onclick = () => adjustVolume(-5);
-$("volumeUp").onclick = () => adjustVolume(5);
-
-async function playLibrary(item) {
-  const title = item.title || item.name;
-  const provider = item.provider || "iptv";
-  // Optimistic feedback: highlight the channel and show a switching state before
-  // the API call resolves, so the UI reacts instantly while Kodi switches.
-  if (provider === "iptv") {
-    const index = channels.findIndex(channel => channel.title === title);
-    if (index >= 0) markActiveChannel(index);
-  }
-  $("currentChannel").textContent = title + " · 切换中…";
-  updateNowPlaying(title, "switching", "正在切换频道 " + title + " …");
-  showResponse("小飞正在播放 " + title + "…");
-  try {
-    const result = await api("/api/tool", {
-      tool: "media.search_play",
-      arguments: { query: title, provider, autoplay: true },
-      session_id: sessionId
-    });
-    const itemResult = result.results && result.results[0];
-    if (itemResult && itemResult.ok && itemResult.result && itemResult.result.status === "playing") {
-      const playback = itemResult.result.playback || {};
-      $("currentChannel").textContent = playback.title || title;
-      updateNowPlaying(playback.title || title, playback.state || "playing",
-        (provider === "iptv" ? "真实 IPTV 直播 · " : "") + (item.group || "") +
-        (item.stream ? " · " + item.stream.toUpperCase() : ""));
-      logMessage("ai", "正在播放 " + (playback.title || title));
-    } else {
-      $("currentChannel").textContent = title;
-      updateNowPlaying("", "idle", "切换失败");
-      showResponse(describe(result));
-    }
-  } catch (error) {
-    $("currentChannel").textContent = title;
-    updateNowPlaying("", "idle", "连接失败");
-    showResponse("连接失败：" + error.message);
-  }
-  await refresh(false);
-}
-
-function markActiveChannel(index) {
-  currentChannelIndex = index;
-  document.querySelectorAll(".channel-item").forEach((node, idx) => {
-    node.classList.toggle("active", idx === index);
-  });
-  if (channels[index]) {
-    $("currentChannel").textContent = channels[index].title;
-  }
-}
-
-function stepChannel(delta) {
-  if (!channels.length) return toast("当前没有真实 IPTV 频道，请先刷新直播源");
-  const next = currentChannelIndex < 0
-    ? (delta >= 0 ? 0 : channels.length - 1)
-    : (currentChannelIndex + delta + channels.length) % channels.length;
-  playLibrary(channels[next]);
-}
-$("prevChannel").onclick = () => stepChannel(-1);
-$("nextChannel").onclick = () => stepChannel(1);
-
-function renderChannels(items) {
-  const container = $("channelList");
-  container.textContent = "";
-  $("channelCount").textContent = items.length;
-  if (!items.length) {
-    const empty = document.createElement("div");
-    empty.className = "empty-hint";
-    empty.textContent = "当前没有真实 IPTV 频道。请点击“刷新直播源”，或在 VM 中运行 " +
-      "freetv iptv-sync，也可通过 --iptv-playlist / FREETV_IPTV_PLAYLIST 配置自定义 M3U。";
-    container.appendChild(empty);
-    return;
-  }
-  items.forEach((item, index) => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "channel-item" + (index === currentChannelIndex ? " active" : "");
-    const number = document.createElement("span");
-    number.className = "channel-index";
-    number.textContent = String(index + 1).padStart(2, "0");
-    const info = document.createElement("span");
-    const name = document.createElement("div");
-    name.className = "channel-name";
-    name.textContent = item.title || item.name || "未命名频道";
-    const group = document.createElement("div");
-    group.className = "channel-group";
-    group.textContent = (item.group || "未分组") + (item.subtitle ? " · " + item.subtitle : "");
-    info.appendChild(name);
-    info.appendChild(group);
-    const tag = document.createElement("span");
-    tag.className = "stream-tag";
-    const latency = Number(item.latency_ms || 0);
-    tag.textContent = latency > 0 ? latency + "ms" : (item.stream || "http").toUpperCase();
-    if (latency > 0) {
-      tag.title = "探活起播延迟 " + latency + "ms";
-      tag.classList.add(latency <= 1500 ? "latency-fast" : latency <= 4000 ? "latency-mid" : "latency-slow");
-    }
-    button.appendChild(number);
-    button.appendChild(info);
-    button.appendChild(tag);
-    button.onclick = () => playLibrary(item);
-    container.appendChild(button);
-  });
-}
-
-function renderMedia(items) {
-  const container = $("mediaList");
-  container.textContent = "";
-  $("mediaCount").textContent = items.length;
-  if (!items.length) {
-    const empty = document.createElement("div");
-    empty.className = "empty-hint";
-    empty.textContent = "暂无本地媒体";
-    container.appendChild(empty);
-    return;
-  }
-  items.forEach(item => {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "media-chip";
-    button.textContent = item.title + (item.group ? " · " + item.group : "");
-    button.onclick = () => playLibrary(item);
-    container.appendChild(button);
-  });
-}
-
-async function loadLibrary() {
-  try {
-    const data = await api("/api/library");
-    channels = data.channels || [];
-    mediaItems = data.media || [];
-    renderChannels(channels);
-    renderMedia(mediaItems);
-    const playlist = data.iptv && data.iptv.playlists && data.iptv.playlists.length
-      ? data.iptv.playlists.join(", ") : "尚未生成 live.m3u";
-    $("syncStatus").textContent = "真实可播频道 " + channels.length + " 个 · 播放列表：" + playlist;
-  } catch (error) {
-    $("channelList").textContent = "加载失败：" + error.message;
-  }
-}
-
-$("syncBtn").onclick = async () => {
-  const button = $("syncBtn");
-  button.disabled = true;
-  $("syncStatus").textContent = "正在拉取公开 IPTV 源并并发探活真实可播频道（约 30–60 秒）…";
-  try {
-    const result = await api("/api/iptv/sync", {
-      max_channels: 15, timeout: 6, session_id: sessionId
-    });
-    if (result.ok) {
-      $("syncStatus").textContent = result.message ||
-        ("已同步 " + result.count + " 个真实频道（探测 " + result.probed + "，失败 " + result.failed + "）");
-      toast("真实 IPTV 频道已刷新：" + result.count + " 个");
-      await loadLibrary();
-    } else {
-      const message = (result.error && result.error.message) || "同步失败";
-      $("syncStatus").textContent = message;
-      toast(message);
-    }
-  } catch (error) {
-    $("syncStatus").textContent = "同步失败：" + error.message;
-    toast("同步失败：" + error.message);
-  } finally {
-    button.disabled = false;
-  }
-};
-
-async function command(text) {
-  if (!text.trim()) return showResponse("请输入指令");
-  logMessage("user", text.trim());
-  $("response").textContent = "小飞正在处理…";
-  try {
-    const result = await api("/api/command", { text, session_id: sessionId });
-    $("agentTrace").textContent = agentTrace(result);
-    showResponse(describe(result));
-    if (result.results) {
-      const media = result.results.find(item => item.tool === "media.search_play" && item.ok);
-      if (media && media.result.status === "playing") {
-        const playback = media.result.playback || {};
-        $("currentChannel").textContent = playback.title || "";
-        updateNowPlaying(playback.title, playback.state, "AI 助手指令播放");
-      }
-    }
-  } catch (error) {
-    showResponse("连接失败：" + error.message);
-  }
-  await refresh(false);
-}
-$("send").onclick = () => command($("command").value);
-$("agentBackend").onchange = async () => {
-  try {
-    const status = await api("/api/agent/backend", { backend: $("agentBackend").value });
-    toast("已切换 Agent 后端：" + (agentLabels[status.configured_backend] || status.configured_backend));
-    await refreshAgent();
-  } catch (error) {
-    toast("切换失败：" + error.message);
-  }
-};
-$("command").addEventListener("keydown", event => {
-  if ((event.ctrlKey || event.metaKey) && event.key === "Enter") command($("command").value);
-});
-document.querySelectorAll("[data-text]").forEach(button => {
-  button.onclick = () => command(button.dataset.text);
-});
-
-const voiceText = $("voiceText");
-const autoSend = $("autoSend");
-let voiceTimer = null;
-let voiceComposing = false;
-const autoParam = new URLSearchParams(location.search).get("autosend");
-let storedAuto = false;
-try { storedAuto = localStorage.getItem("freetv.autoSend") === "1"; } catch (error) { storedAuto = false; }
-autoSend.checked = autoParam === null ? storedAuto : autoParam === "1";
-function submitVoiceText() {
-  const text = voiceText.value.trim();
-  if (!text) return;
-  voiceText.value = "";
-  command(text);
-}
-function scheduleVoiceSubmit() {
-  clearTimeout(voiceTimer);
-  voiceTimer = setTimeout(() => { if (!voiceComposing) submitVoiceText(); }, 800);
-}
-autoSend.onchange = () => {
-  try { localStorage.setItem("freetv.autoSend", autoSend.checked ? "1" : "0"); } catch (error) { /* storage may be disabled */ }
-};
-voiceText.addEventListener("compositionstart", () => { voiceComposing = true; clearTimeout(voiceTimer); });
-voiceText.addEventListener("compositionend", () => { voiceComposing = false; if (autoSend.checked) scheduleVoiceSubmit(); });
-voiceText.addEventListener("input", () => { if (autoSend.checked && !voiceComposing) scheduleVoiceSubmit(); });
-voiceText.addEventListener("keydown", event => {
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
-    event.preventDefault();
-    clearTimeout(voiceTimer);
-    submitVoiceText();
-  }
-});
-$("sendVoiceText").onclick = () => { clearTimeout(voiceTimer); submitVoiceText(); };
-
-async function sendWavBlob(blob) {
-  showResponse("正在识别语音…");
-  try {
-    const response = await fetch("/api/voice?session_id=" + encodeURIComponent(sessionId), {
-      method: "POST", headers: { "Content-Type": "audio/wav" }, body: blob
-    });
-    const result = await response.json();
-    const prefix = result.transcript ? "识别：" + result.transcript + "\n" : "";
-    showResponse(prefix + describe(result));
-  } catch (error) {
-    showResponse("连接失败：" + error.message);
-  }
-  await refresh(false);
-}
-$("sendWav").onclick = async () => {
-  const file = $("wavFile").files && $("wavFile").files[0];
-  if (!file) return showResponse("请先选择或录制 WAV 文件");
-  await sendWavBlob(file);
-};
-let recorder = null;
-const holdButton = $("holdTalk");
-function encodeWav(chunks, sampleRate) {
-  let length = 0;
-  chunks.forEach(chunk => { length += chunk.length; });
-  const buffer = new ArrayBuffer(44 + length * 2);
-  const view = new DataView(buffer);
-  const writeString = (offset, text) => {
-    for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
-  };
-  writeString(0, "RIFF"); view.setUint32(4, 36 + length * 2, true); writeString(8, "WAVE");
-  writeString(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-  view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-  writeString(36, "data"); view.setUint32(40, length * 2, true);
-  let offset = 44;
-  chunks.forEach(chunk => {
-    for (let i = 0; i < chunk.length; i++) {
-      const sample = Math.max(-1, Math.min(1, chunk[i]));
-      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
-      offset += 2;
-    }
-  });
-  return new Blob([view], { type: "audio/wav" });
-}
-async function startTalk() {
-  const Context = window.AudioContext || window.webkitAudioContext;
-  if (!navigator.mediaDevices || !Context) return showResponse("当前浏览器不支持录音，请改用 WAV 文件上传");
-  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-  const context = new Context();
-  const source = context.createMediaStreamSource(stream);
-  const processor = context.createScriptProcessor(4096, 1, 1);
-  const chunks = [];
-  processor.onaudioprocess = event => { chunks.push(new Float32Array(event.inputBuffer.getChannelData(0))); };
-  source.connect(processor);
-  processor.connect(context.destination);
-  recorder = { stream, context, source, processor, chunks, sampleRate: context.sampleRate };
-  holdButton.textContent = "松开结束录音";
-}
-async function stopTalk() {
-  if (!recorder) return;
-  const active = recorder;
-  recorder = null;
-  holdButton.textContent = "按住说话（上传 WAV）";
-  active.processor.disconnect();
-  active.source.disconnect();
-  active.stream.getTracks().forEach(track => track.stop());
-  const wav = encodeWav(active.chunks, active.sampleRate);
-  await active.context.close();
-  if (wav.size <= 44) return showResponse("没有录到音频，请按住按钮说话后再松开");
-  await sendWavBlob(wav);
-}
-holdButton.addEventListener("pointerdown", event => {
-  event.preventDefault();
-  startTalk().catch(error => showResponse("录音失败：" + error.message));
-});
-holdButton.addEventListener("pointerup", event => { event.preventDefault(); stopTalk(); });
-holdButton.addEventListener("pointercancel", () => { stopTalk(); });
-
-const keyMap = {
-  ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
-  Enter: "select", Escape: "back", Backspace: "back", h: "home", H: "home",
-  i: "info", I: "info", m: "mute", M: "mute", " ": "play_pause"
-};
-document.addEventListener("keydown", event => {
-  const target = event.target;
-  const tag = (target && target.tagName ? target.tagName : "").toUpperCase();
-  if (tag === "INPUT" || tag === "TEXTAREA" || (target && target.isContentEditable)) return;
-  const action = keyMap[event.key];
-  if (!action) return;
-  event.preventDefault();
-  sendRemote(action);
-});
-
-const gamingLabels = { a: "A", b: "B", x: "X", y: "Y", start: "Start", select: "Select",
-  up: "上", down: "下", left: "左", right: "右", l: "L", r: "R",
-  pause: "暂停/继续", menu: "菜单", reset: "重置", save_state: "存档", load_state: "读档" };
-let gamingCurrentGame = "";
-
-async function refreshGaming() {
-  try {
-    const status = await api("/api/gaming/status");
-    if (!status.ok) throw new Error(status.error || "unavailable");
-    const installed = status.retroarch && status.retroarch.installed;
-    const cores = status.cores || [];
-    const games = status.games || [];
-    const running = status.running;
-    const mode = status.mode;
-    $("gamingMode").textContent = !installed ? "未安装 RetroArch"
-      : mode === "gaming" ? "游戏中 · " + (running.game || running.core || "") : "电视模式";
-    $("gamingStatus").textContent = !installed
-      ? "RetroArch 未安装：在 VM 内运行 scripts/install-gaming.sh 后可用。"
-      : mode === "gaming"
-        ? "正在通过 " + running.core + " 运行 “" + running.game + "”（pid " + running.pid + "），主屏已切换到游戏画面。"
-        : "主屏为 Kodi 电视画面；启动游戏后 noVNC 主屏会直接切换到真实游戏画面。";
-    $("gamingStopBtn").disabled = mode !== "gaming";
-    $("gamingLaunchBtn").disabled = !installed || !games.length;
-    const select = $("gamingGameSelect");
-    select.innerHTML = "";
-    games.forEach((game, index) => {
-      const option = document.createElement("option");
-      option.value = game.id;
-      option.textContent = game.title + (game.core_hint ? "（" + game.core_hint + "）" : "");
-      if ((running && running.game === game.id) || (!running && gamingCurrentGame === game.id && index === 0)) option.selected = true;
-      select.appendChild(option);
-    });
-    $("gamingCount").textContent = cores.length + " 核心 / " + games.length + " 游戏";
-    const library = $("gamingLibrary");
-    library.textContent = "";
-    if (!cores.length && !games.length) {
-      const empty = document.createElement("div");
-      empty.className = "empty-hint";
-      empty.textContent = "无已装核心或游戏";
-      library.appendChild(empty);
-    }
-    cores.forEach(core => {
-      const node = document.createElement("div");
-      node.className = "msg sys";
-      node.textContent = "核心：" + core.name;
-      library.appendChild(node);
-    });
-    games.forEach(game => {
-      const node = document.createElement("div");
-      node.className = "msg ai";
-      node.textContent = "游戏：" + game.title + "（" + game.path + "）";
-      library.appendChild(node);
-    });
-    const config = status.config || {};
-    if (document.activeElement === document.body) {
-      $("gamingDriver").value = config.video_driver || "gl";
-      $("gamingAspect").value = config.video_aspect_ratio || "4:3";
-      $("gamingVsync").checked = config.video_vsync === "true";
-      $("gamingSmooth").checked = config.video_smooth === "true";
-      $("gamingFrameDelay").value = parseInt(config.video_frame_delay || "0", 10);
-    }
-  } catch (error) {
-    $("gamingMode").textContent = "不可用";
-    $("gamingStatus").textContent = "游戏模式状态获取失败：" + error.message;
-    $("gamingLaunchBtn").disabled = true;
-    $("gamingStopBtn").disabled = true;
-  }
-}
-
-async function launchGame() {
-  const game = $("gamingGameSelect").value || null;
-  try {
-    const result = await api("/api/gaming/launch", game ? { game, session_id: sessionId } : { session_id: sessionId });
-    if (!result.ok) {
-      toast("启动游戏失败：" + (result.error && result.error.message || "未知错误"));
-      return;
-    }
-    gamingCurrentGame = result.game;
-    toast("已启动 " + result.game + "（" + result.core + "），主屏切换到游戏画面");
-    setTimeout(refreshGaming, 1500);
-  } catch (error) {
-    toast("启动游戏失败：" + error.message);
-  }
-}
-
-async function stopGaming() {
-  try {
-    const result = await api("/api/gaming/stop", { session_id: sessionId });
-    if (!result.ok) {
-      toast("退出游戏失败：" + (result.error && result.error.message || "未知错误"));
-      return;
-    }
-    toast("已退出游戏，恢复 Kodi 电视画面");
-    refreshGaming();
-  } catch (error) {
-    toast("退出游戏失败：" + error.message);
-  }
-}
-
-async function sendGameInput(action) {
-  try {
-    const result = await api("/api/gaming/input", { action, hold_ms: 150, session_id: sessionId });
-    if (!result.ok) {
-      toast("按键失败：" + (result.error && result.error.message || "未知错误"));
-      return;
-    }
-    toast("已发送 " + (gamingLabels[result.action] || result.action));
-  } catch (error) {
-    toast("按键失败：" + error.message);
-  }
-}
-
-document.querySelectorAll("[data-ginput]").forEach(button => {
-  button.addEventListener("click", () => sendGameInput(button.dataset.ginput));
-});
-$("gamingLaunchBtn").onclick = launchGame;
-$("gamingStopBtn").onclick = stopGaming;
-$("gamingConfigApply").onclick = async () => {
-  try {
-    const result = await api("/api/gaming/config", {
-      updates: {
-        video_driver: $("gamingDriver").value,
-        video_aspect_ratio: $("gamingAspect").value,
-        video_vsync: String($("gamingVsync").checked),
-        video_smooth: String($("gamingSmooth").checked),
-        video_frame_delay: String(parseInt($("gamingFrameDelay").value || "0", 10)),
-      },
-      session_id: sessionId,
-    });
-    if (!result.ok) {
-      toast("保存配置失败：" + (result.error && result.error.message || "未知错误"));
-      return;
-    }
-    toast("配置已保存" + (result.applies_on_next_launch ? "（下次启动游戏生效）" : ""));
-  } catch (error) {
-    toast("保存配置失败：" + error.message);
-  }
-};
-
-async function refresh(showError = true) {
-  try {
-    const status = await api("/api/status");
-    const observation = status.observation || {};
-    const page = observation.page || {};
-    const state = page.state || "idle";
-    const title = page.title || "";
-    $("tvStatus").textContent = "Kodi · " + (state === "playing" ? "播放中" : state === "paused" ? "已暂停" : "空闲");
-    $("tvDot").className = "dot on";
-    $("statusLine").textContent = title
-      ? ("当前状态：" + state + " · " + title)
-      : "Kodi 空闲，等待频道或指令。";
-    $("clock").textContent = new Date().toLocaleTimeString();
-    if (state === "playing" || state === "paused") {
-      updateNowPlaying(title || $("playingTitle").textContent, state,
-        $("playingMeta").textContent);
-    } else if (state === "idle" && $("playingState").textContent === "PLAYING") {
-      updateNowPlaying("", "idle", "已停止播放");
-    }
-    if (showError && status.error) showResponse(describe(status));
-  } catch (error) {
-    $("tvStatus").textContent = "Web 服务连接失败";
-    $("tvDot").className = "dot";
-  }
-}
-
-connectScreen();
-refresh(false);
-refreshAgent();
-refreshGaming();
-loadLibrary().then(() => {
-  logMessage("sys", "小飞已就绪：选择真实 IPTV 频道、使用遥控器，或在下方输入指令。");
-});
-setInterval(() => refresh(false), 5000);
-setInterval(() => refreshGaming(), 8000);
-</script>
+<script src="/static/console.js"></script>
+<script src="/static/remote-g9n9n.js"></script>
+<script src="/static/gamepad-ux.js"></script>
 </body>
 </html>
