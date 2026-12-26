@@ -2,6 +2,16 @@
 
 按时间倒序记录全局决策与流程变更。
 
+## 2026-12-26 · Agent Runtime 纠偏为 Magpie → Pi → Orca 三层组合栈，`rules` 兜底（P0-A）
+
+- **决定**：推翻「`orca / pi / magpie` 三选一互斥、按 `AUTO_PRIORITY` 择一」的实现，改为明确的组合栈：① **Magpie**（模型订阅聚合网关，本地 OpenAI/Anthropic 兼容端点，默认 `http://127.0.0.1:3425/v1` + `MAGPIE_GATEWAY_KEY`）→ ② **Pi**（`@earendil-works/pi-coding-agent` Agent 运行时，消费 Magpie 生成的隔离 `models.json`，通过 `mcp.json` / `--mcp-config` 挂载 FreeTV MCP）→ ③ **Orca**（Agent 包装/编排层：统一会话入口、请求/响应信封与 `stack_trace`，支持 `cli` 调用运行中 Orca CLI/runtime，也支持无桌面二进制时 `direct` 轻量 wrapper 直连 Pi+Magpie）→ ④ **`rules`**（离线确定性规划器，始终兜底）。`AgentRuntime` 与 Web 默认模式改为 `stack`；CLI 未显式指定 planner 时保留历史默认 `scripted`（避免破坏既有确定性 demo 契约），并保留 `auto / rules / pi / orca / magpie` 旧枚举向后兼容。
+- **理由**：三者职责互补而非竞争：Magpie 解决模型订阅聚合与本地兼容端点，Pi 解决真实 Agent 多步决策与 MCP 工具调用，Orca 解决调用入口/会话/追踪封装；逐层探测与 `effective_chain` / `degrade_reason` / `stack_trace` 让故障定位精确到层；Pi 在 Magpie 不可用但已有原生凭据时允许 `model_source="pi_native"` 直连；无 Orca CLI 时 `direct` wrapper 让 Linux VM 仍可跑完整 Pi+Magpie 栈；安装脚本改为下载上游预编译二进制（`magpie-linux-arm64/amd64` + `SHA256SUMS`）并给出 Node 22 + Pi 安装路径，无需 VM 端编译。
+- **否决方案**：维持三选一互斥与 `AUTO_PRIORITY`（掩盖组合关系、丢失逐层状态）；要求三层全部就绪才启用智能规划（无 Orca CLI 的 VM 永远只能 `rules`）；强制 Magpie 忽略 Pi 原生登录凭据（增加无谓故障点）；`go install` 源码编译 Magpie（VM 无 Go 且预编译已足够）；只写文档不补耦合单测（无法离线验证降级矩阵）。
+- **降级契约**：任一层失败保留准确 `degrade_reason` 并降级 `rules`；显式 `stack` 缺失 Pi/Node 报 `PI_UNAVAILABLE`、Magpie 不可用且无原生凭据报 `MAGPIE_UNAVAILABLE`、超时报 `TIMEOUT`、畸形输出报 `PLANNER_INVALID_RESPONSE`；`GET /api/agent/status` 暴露 `architecture="stack"`、`layers`、`effective_chain`、`degrade_reason`、`stack_trace` 并保留 `backends` / `active_backend`。
+- **落档与验证**：见 [`../docs/research/agent-runtimes.md`](../docs/research/agent-runtimes.md)、[`tickets/agent-stack-magpie-pi-orca.md`](tickets/agent-stack-magpie-pi-orca.md)；离线单测覆盖 Mock HTTP Magpie 网关 + Stub Pi CLI + Orca wrapper 端到端、各层故障/降级矩阵、doctor/web API 契约与安装脚本 `--check/--dry-run`。VM 联调（真实 Magpie 网关与预编译二进制安装）待合入 develop 后由协调者统一验收。
+
+---
+
 ## 2026-12-25 · Linux 默认底座维持 Ubuntu 24.04 LTS，不切 Arch
 
 - **决定**：FreeTV 的 Linux VM 与后续真实硬件默认底座保持 Ubuntu 24.04 LTS（Debian 系），不改为 Arch Linux。`fcitx5-voice-input` 等仅存于 AUR 的上游插件通过源码编译或自建预编译包接入，不因单个插件更换发行版底座。

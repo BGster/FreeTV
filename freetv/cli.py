@@ -43,7 +43,7 @@ def _env_paths(name: str) -> list[Path]:
 
 def _planner_options(command: argparse.ArgumentParser) -> None:
     default = os.environ.get("FREETV_PLANNER") or os.environ.get("FREETV_AGENT_BACKEND") or "scripted"
-    command.add_argument("--planner", choices=["scripted", "orca", "auto", "pi", "magpie", "rules"], default=default)
+    command.add_argument("--planner", choices=["scripted", "stack", "orca", "auto", "pi", "magpie", "rules"], default=default)
     command.add_argument("--orca-command", default=os.environ.get("FREETV_ORCA_COMMAND", "opencode"), help="Orca/OpenCode executable and optional global arguments")
     command.add_argument("--orca-model", default=os.environ.get("FREETV_ORCA_MODEL") or None, help="optional Orca/OpenCode model id")
     command.add_argument("--planner-timeout", type=float, default=float(os.environ.get("FREETV_PLANNER_TIMEOUT", "15")), help="agent planner timeout in seconds")

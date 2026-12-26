@@ -78,14 +78,22 @@ class DoctorTests(unittest.TestCase):
         by_name = {check["name"]: check for check in report["checks"]}
         self.assertEqual(
             set(by_name),
-            {"kodi", "web", "jellyfin", "tts", "asr", "fcitx5", "systemd", "orca", "pi", "magpie", "mcp_server",
-             "retroarch", "retroarch_cores"},
+            {"kodi", "web", "jellyfin", "tts", "asr", "fcitx5", "systemd", "orca", "pi", "magpie", "agent_stack",
+             "mcp_server", "retroarch", "retroarch_cores"},
         )
         for name in ("kodi", "web", "jellyfin", "tts", "asr", "fcitx5", "systemd"):
             self.assertEqual(by_name[name]["status"], "ok", by_name[name])
-        for name in ("orca", "pi", "magpie"):
+        for name in ("orca", "pi", "magpie", "agent_stack"):
             self.assertEqual(by_name[name]["status"], "warn", by_name[name])
             self.assertFalse(by_name[name]["available"])
+        self.assertEqual(by_name["agent_stack"]["architecture"], "stack")
+        self.assertEqual(by_name["agent_stack"]["effective_chain"], ["rules"])
+        self.assertIn("PI_UNAVAILABLE", by_name["agent_stack"]["degrade_reason"])
+        self.assertEqual(set(by_name["agent_stack"]["layers"]), {"magpie", "pi", "orca"})
+        self.assertIn("Magpie 模型网关层", by_name["magpie"]["detail"])
+        self.assertIn("Pi Agent 运行时层", by_name["pi"]["detail"])
+        self.assertIn("Orca 包装/编排层", by_name["orca"]["detail"])
+        self.assertIn("端到端组合就绪度", by_name["agent_stack"]["detail"])
         self.assertEqual(by_name["mcp_server"]["status"], "ok", by_name["mcp_server"])
         self.assertGreater(by_name["mcp_server"]["tool_count"], 0)
         self.assertTrue(by_name["fcitx5"]["installed"])
@@ -99,6 +107,10 @@ class DoctorTests(unittest.TestCase):
         lines = doctor.format_report(report)
         self.assertEqual(lines[0], "ok: true")
         self.assertTrue(any("[OK] kodi" in line for line in lines))
+        self.assertTrue(any("Magpie 模型网关层" in line for line in lines))
+        self.assertTrue(any("Pi Agent 运行时层" in line for line in lines))
+        self.assertTrue(any("Orca 包装/编排层" in line for line in lines))
+        self.assertTrue(any("端到端组合就绪度" in line for line in lines))
 
     def test_critical_failures_make_report_not_ok(self) -> None:
         def failing_http(url: str, payload: dict | None = None, timeout: float = 2.0):
@@ -190,7 +202,7 @@ class DoctorTests(unittest.TestCase):
             report = json.loads(result.stdout)
             self.assertFalse(report["ok"])
             names = {check["name"] for check in report["checks"]}
-            self.assertEqual(names, {"kodi", "web", "jellyfin", "tts", "asr", "fcitx5", "systemd", "orca", "pi", "magpie", "mcp_server", "retroarch", "retroarch_cores"})
+            self.assertEqual(names, {"kodi", "web", "jellyfin", "tts", "asr", "fcitx5", "systemd", "orca", "pi", "magpie", "agent_stack", "mcp_server", "retroarch", "retroarch_cores"})
             by_name = {check["name"]: check for check in report["checks"]}
             self.assertEqual(by_name["kodi"]["status"], "fail")
             self.assertEqual(by_name["web"]["status"], "fail")

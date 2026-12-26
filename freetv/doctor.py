@@ -250,12 +250,22 @@ def check_systemd() -> dict[str, Any]:
     return _check("systemd", "fail", f"services not active: {detail}", critical=True, units=dict(zip(units, states, strict=False)))
 
 
+_AGENT_LAYER_ROLES = {
+    "magpie": "Magpie 模型网关层",
+    "pi": "Pi Agent 运行时层",
+    "orca": "Orca 包装/编排层",
+}
+
+
 def _agent_check(name: str, env: dict[str, str], timeout: float) -> dict[str, Any]:
     from .agent_runtime import probe_backend
 
     probe = probe_backend(name, env, timeout)
     status = "ok" if probe["available"] else "warn"
     detail = str(probe.get("detail") or "")
+    role = _AGENT_LAYER_ROLES.get(name)
+    if role:
+        detail = f"{role}: {detail}" if detail else role
     hint = str(probe.get("install_hint") or "")
     if not probe["available"] and hint:
         detail = f"{detail}; install: {hint}" if detail else f"install: {hint}"
@@ -263,6 +273,37 @@ def _agent_check(name: str, env: dict[str, str], timeout: float) -> dict[str, An
     if hint:
         extra["install_hint"] = hint
     return _check(name, status, detail, critical=False, **extra)
+
+
+def _stack_check(env: dict[str, str], timeout: float) -> dict[str, Any]:
+    from .agent_runtime import probe_agent_stack
+
+    stack = probe_agent_stack(env, timeout=timeout)
+    detail = str(stack.get("detail") or "")
+    detail = f"端到端组合就绪度: {detail}" if detail else "端到端组合就绪度"
+    hint = str(stack.get("install_hint") or "")
+    if not stack["available"] and hint:
+        detail = f"{detail}; install: {hint}" if detail else f"install: {hint}"
+    extra: dict[str, Any] = {
+        "installed": stack["installed"],
+        "available": stack["available"],
+        "architecture": stack["architecture"],
+        "effective_chain": stack["effective_chain"],
+        "degrade_reason": stack["degrade_reason"],
+        "model_source": stack["model_source"],
+        "wrapper_mode": stack["wrapper_mode"],
+        "layers": {
+            name: {
+                "ready": bool(layer.get("ready")),
+                "available": bool(layer.get("available")),
+                "detail": layer.get("detail", ""),
+            }
+            for name, layer in stack["layers"].items()
+        },
+    }
+    if hint:
+        extra["install_hint"] = hint
+    return _check("agent_stack", "ok" if stack["available"] else "warn", detail, critical=False, **extra)
 
 
 def _mcp_server_check() -> dict[str, Any]:
@@ -303,6 +344,7 @@ def run_doctor(
         _agent_check("orca", environment, timeout),
         _agent_check("pi", environment, timeout),
         _agent_check("magpie", environment, timeout),
+        _stack_check(environment, timeout),
         _mcp_server_check(),
     ]
     ok = not any(check["critical"] and check["status"] == "fail" for check in checks)

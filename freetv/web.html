@@ -235,6 +235,7 @@
       <div class="agent-bar">
         <span class="agent-pill" id="agentPill">Agent 运行时检测中…</span>
         <select id="agentBackend" aria-label="Agent 后端">
+          <option value="stack">组合栈 Stack</option>
           <option value="auto">Auto</option>
           <option value="orca">Orca</option>
           <option value="pi">Pi Agent</option>
@@ -242,6 +243,12 @@
           <option value="rules">Rules</option>
         </select>
       </div>
+      <div class="agent-stack" id="agentStack" aria-live="polite">
+        <span class="agent-layer" id="layerMagpie">Magpie 网关：检测中…</span>
+        <span class="agent-layer" id="layerPi">Pi 运行时：检测中…</span>
+        <span class="agent-layer" id="layerOrca">Orca 包装层：检测中…</span>
+      </div>
+      <div class="voice-label" id="agentChain">生效链路与降级原因：检测中…</div>
       <div class="voice-label" id="agentTrace">最近指令的后端与工具调用会显示在这里。</div>
       <div class="assistant-log" id="assistantLog"></div>
       <div class="assistant-input">
