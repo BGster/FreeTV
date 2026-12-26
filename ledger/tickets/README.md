@@ -4,6 +4,7 @@
 
 | feature | 标题 | 状态 | 最近更新 |
 | --- | --- | --- | --- |
+| [`voice-loop-closure`](voice-loop-closure.md) | P0-B 语音链路闭环：Fcitx5 arm64 安装/构建方案 + 豆包配置校验 + WAV/Web 语音全链路单测 | 已实现（219 tests 通过；待 VM 实测） | 2026-12-26 |
 | [`linux-controllers-ux`](linux-controllers-ux.md) | 集成 G9N9N Google TV 遥控器 UX 与 Xbox / Switch / PlayStation 三套游戏手柄 UX，前端模块化拆分与静态资源路由 | 完成（host 174 测试通过；Lima VM 验收与浏览器截图实测通过；待协调人集成） | 2026-12-25 |
 | [`linux-gaming-retroarch`](linux-gaming-retroarch.md) | 集成游戏组件（RetroArch + 自制开源 NES homebrew）到 FreeTV Linux VM，TV↔游戏模式切换与真实画面联动 | 完成（host 165 测试通过；Lima VM 实测与验收通过；待协调人集成） | 2026-12-25 |
 | [`linux-agent-runtimes`](linux-agent-runtimes.md) | 集成智能体组件（Magpie / Pi Agent / Orca CLI）到 FreeTV Linux VM，统一可切换 Agent Runtime | 完成（host 148 测试通过；Lima VM 验收通过；待协调人集成） | 2026-12-25 |
