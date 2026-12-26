@@ -1,11 +1,70 @@
 /* Virtual gamepad UX with Xbox / Nintendo Switch / PlayStation layouts. */
-(function () {
+(function (root) {
   const $ = id => document.getElementById(id);
-  if (!window.FreeTV) return;
 
   const STORAGE_KEY = "freetv.gamepad.layout";
   const KEY_STORAGE = "freetv.gamepad.keyboard";
   const DEADZONE = 0.35;
+
+  /* Standard Gamepad API index order (0..3 = south, east, west, north) per layout. */
+  const PHYSICAL_FACE_MAP = {
+    xbox: ["a", "b", "x", "y"],
+    switch: ["b", "a", "y", "x"],
+    playstation: ["a", "b", "x", "y"]
+  };
+
+  /* W3C Standard Gamepad button indices shared by every controller layout. */
+  const STANDARD_BUTTON_MAP = {
+    4: "l", 5: "r", 6: "l2", 7: "r2", 8: "select", 9: "start",
+    10: "l3", 11: "r3", 12: "up", 13: "down", 14: "left", 15: "right", 16: "home"
+  };
+
+  function applyDeadzone(x, y, deadzone) {
+    const threshold = typeof deadzone === "number" ? deadzone : DEADZONE;
+    const dx = Number(x) || 0;
+    const dy = Number(y) || 0;
+    const magnitude = Math.hypot(dx, dy);
+    let direction = "";
+    if (magnitude >= threshold) {
+      if (Math.abs(dx) >= Math.abs(dy)) direction = dx > 0 ? "right" : "left";
+      else direction = dy > 0 ? "down" : "up";
+    }
+    return { x: dx, y: dy, magnitude: magnitude, direction: direction };
+  }
+
+  function mapStandardGamepad(pad, layout, deadzone) {
+    const mapping = {};
+    if (!pad) return mapping;
+    const faceMap = PHYSICAL_FACE_MAP[layout] || PHYSICAL_FACE_MAP.xbox;
+    const buttons = pad.buttons || [];
+    [0, 1, 2, 3].forEach(index => {
+      if (buttons[index] && buttons[index].pressed) mapping[faceMap[index]] = true;
+    });
+    Object.keys(STANDARD_BUTTON_MAP).forEach(index => {
+      const item = buttons[Number(index)];
+      if (item && item.pressed) mapping[STANDARD_BUTTON_MAP[index]] = true;
+    });
+    const axes = pad.axes || [];
+    const stick = applyDeadzone(axes[0], axes[1], deadzone);
+    if (stick.direction) mapping[stick.direction] = true;
+    return mapping;
+  }
+
+  function detectLayoutFromId(id) {
+    const text = String(id || "").toLowerCase();
+    if (text.includes("nintendo") || text.includes("switch") || text.includes("pro controller") || text.includes("joy-con")) return "switch";
+    if (text.includes("playstation") || text.includes("dualshock") || text.includes("dualsense") || text.includes("sony") || text.includes("ps4") || text.includes("ps5")) return "playstation";
+    if (text.includes("xbox") || text.includes("xinput")) return "xbox";
+    return null;
+  }
+
+  const gamepadCore = {
+    DEADZONE, PHYSICAL_FACE_MAP, STANDARD_BUTTON_MAP,
+    applyDeadzone, mapStandardGamepad, detectLayoutFromId
+  };
+  if (typeof module !== "undefined" && module.exports) module.exports = gamepadCore;
+  if (root) root.FreeTVGamepadCore = gamepadCore;
+  if (!root || !root.FreeTV) return;
 
   const PAD_LAYOUTS = {
     xbox: {
@@ -73,13 +132,6 @@
       ],
       stickOrder: "symmetricLow"
     }
-  };
-
-  /* Standard Gamepad API index order (0..3 = south, east, west, north) per layout. */
-  const PHYSICAL_FACE_MAP = {
-    xbox: ["a", "b", "x", "y"],
-    switch: ["b", "a", "y", "x"],
-    playstation: ["a", "b", "x", "y"]
   };
 
   const UTILITIES = [
@@ -255,12 +307,7 @@
       const length = Math.hypot(dx, dy);
       if (length > 1) { dx /= length; dy /= length; }
       knob.style.transform = "translate(" + (dx * maxTravel) + "px, " + (dy * maxTravel) + "px)";
-      const magnitude = Math.hypot(dx, dy);
-      let direction = "";
-      if (magnitude >= DEADZONE) {
-        if (Math.abs(dx) >= Math.abs(dy)) direction = dx > 0 ? "right" : "left";
-        else direction = dy > 0 ? "down" : "up";
-      }
+      const direction = applyDeadzone(dx, dy, DEADZONE).direction;
       if (direction !== currentDir) {
         currentDir = direction;
         stopRepeat();
@@ -399,14 +446,6 @@
   });
 
   /* HTML5 Gamepad API support */
-  function detectLayoutFromId(id) {
-    const text = String(id || "").toLowerCase();
-    if (text.includes("nintendo") || text.includes("switch") || text.includes("pro controller") || text.includes("joy-con")) return "switch";
-    if (text.includes("playstation") || text.includes("dualshock") || text.includes("dualsense") || text.includes("sony") || text.includes("ps4") || text.includes("ps5")) return "playstation";
-    if (text.includes("xbox") || text.includes("xinput")) return "xbox";
-    return null;
-  }
-
   function pollGamepads() {
     const chip = $("gamepadDetected");
     if (!navigator.getGamepads) return;
@@ -427,23 +466,7 @@
       chip.textContent = "已检测到实体手柄 · " + (pad.id || "Gamepad").slice(0, 40);
       chip.classList.add("detected");
     }
-    const faceMap = PHYSICAL_FACE_MAP[currentLayout] || PHYSICAL_FACE_MAP.xbox;
-    const mapping = {};
-    [0, 1, 2, 3].forEach(index => {
-      if (pad.buttons[index] && pad.buttons[index].pressed) mapping[faceMap[index]] = true;
-    });
-    const shoulderMap = { 4: "l", 5: "r", 6: "l2", 7: "r2", 8: "select", 9: "start", 10: "l3", 11: "r3",
-      12: "up", 13: "down", 14: "left", 15: "right", 16: "home" };
-    Object.keys(shoulderMap).forEach(index => {
-      if (pad.buttons[index] && pad.buttons[index].pressed) mapping[shoulderMap[index]] = true;
-    });
-    const axis = pad.axes || [];
-    const leftX = axis[0] || 0;
-    const leftY = axis[1] || 0;
-    if (Math.abs(leftX) > 0.5 || Math.abs(leftY) > 0.5) {
-      if (Math.abs(leftX) >= Math.abs(leftY)) mapping[leftX > 0 ? "right" : "left"] = true;
-      else mapping[leftY > 0 ? "down" : "up"] = true;
-    }
+    const mapping = mapStandardGamepad(pad, currentLayout);
     Object.keys(mapping).forEach(action => {
       if (!lastPadButtons[action]) {
         lastPadButtons[action] = true;
@@ -469,4 +492,5 @@
   window.FreeTV.physicalFaceMap = PHYSICAL_FACE_MAP;
   window.FreeTV.applyGamepadLayout = applyLayout;
   window.FreeTV.detectLayoutFromId = detectLayoutFromId;
-})();
+  window.FreeTV.gamepadCore = gamepadCore;
+})(typeof window !== "undefined" ? window : globalThis);

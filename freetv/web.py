@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, cast
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import iptv_sync
+from . import iptv_sync, peripherals
 from .agent_runtime import AgentRuntime
 from .errors import user_message_for_error
 from .gateway import ToolGateway
@@ -344,7 +344,21 @@ class WebRemote:
         result["backend"] = "linux"
         result["planner"] = getattr(self.session.planner, "name", "scripted")
         result["history"] = list(self.history)[-10:]
+        reader = getattr(self.session.gateway.transport, "volume_state", None)
+        if callable(reader):
+            try:
+                device_state = reader()
+            except TransportError:
+                device_state = {}
+            if isinstance(device_state, dict):
+                if "volume" in device_state:
+                    result["volume"] = device_state["volume"]
+                if "muted" in device_state:
+                    result["muted"] = device_state["muted"]
         return result
+
+    def peripherals_status(self) -> dict[str, Any]:
+        return peripherals.hardware_readiness_probe()
 
     def library(self) -> dict[str, Any]:
         reader = getattr(self.session.gateway.transport, "library", None)
@@ -461,6 +475,8 @@ class RemoteHandler(BaseHTTPRequestHandler):
             self._json(self.remote.library())
         elif path.path == "/api/gaming/status":
             self._json(self.remote.gaming_status())
+        elif path.path == "/api/peripherals":
+            self._json(self.remote.peripherals_status())
         elif path.path == "/api/audit":
             try:
                 limit = min(

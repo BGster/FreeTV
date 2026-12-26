@@ -35,7 +35,8 @@ const state = {
   gamingInstalled: false,
   gameKeyboardActive: false,
   view: "remote",
-  volume: 30
+  volume: 30,
+  muted: false
 };
 window.FreeTV = { state, sessionId, api, toast, logMessage, showResponse, sendRemote, adjustVolume,
   updateNowPlaying, refresh, refreshGaming, launchGame, stopGaming, sendGameInput, setView,
@@ -226,6 +227,10 @@ async function sendRemote(action, options) {
       toast("遥控 " + label + " → " + (output.result || "OK"));
     }
     if (action === "stop") updateNowPlaying("", "idle", "已停止播放");
+    if (action === "mute" && result.remote && typeof result.remote.muted === "boolean") {
+      updateMuteUI(result.remote.muted);
+      if (typeof window.FreeTV.syncRemoteIndicators === "function") window.FreeTV.syncRemoteIndicators();
+    }
     return result;
   } catch (error) {
     toast("遥控失败：" + error.message);
@@ -282,10 +287,22 @@ function bindRemoteButton(button) {
 document.querySelectorAll("[data-remote]").forEach(bindRemoteButton);
 
 function updateVolumeUI(volume) {
-  currentVolume = volume;
-  state.volume = volume;
+  if (typeof volume !== "number" || Number.isNaN(volume)) return;
+  const clamped = Math.max(0, Math.min(100, Math.round(volume)));
+  currentVolume = clamped;
+  state.volume = clamped;
   const node = $("volumeLevel");
-  if (node) node.textContent = volume + "%";
+  if (node) node.textContent = clamped + "%";
+}
+
+function updateMuteUI(muted) {
+  if (typeof muted !== "boolean") return;
+  state.muted = muted;
+  const button = $("muteKey");
+  if (button) {
+    button.classList.toggle("muted", muted);
+    button.setAttribute("aria-pressed", muted ? "true" : "false");
+  }
 }
 
 async function adjustVolume(delta) {
@@ -905,6 +922,9 @@ async function refresh(showError = true) {
     } else if (pageState === "idle" && requireNode("playingState").textContent === "PLAYING") {
       updateNowPlaying("", "idle", "已停止播放");
     }
+    if (typeof status.volume === "number") updateVolumeUI(status.volume);
+    if (typeof status.muted === "boolean") updateMuteUI(status.muted);
+    if (typeof window.FreeTV.syncRemoteIndicators === "function") window.FreeTV.syncRemoteIndicators();
     if (showError && status.error) showResponse(describe(status));
   } catch {
     requireNode("tvStatus").textContent = "Web 服务连接失败";
