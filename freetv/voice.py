@@ -65,16 +65,24 @@ def validate_wav(
         raise VoiceError("audio must be a RIFF/WAVE file", "INVALID_ARGUMENT")
     try:
         with wave.open(io.BytesIO(payload), "rb") as handle:
+            if handle.getcomptype() != "NONE":
+                raise VoiceError("compressed WAV audio is not supported", "INVALID_ARGUMENT")
             channels = handle.getnchannels()
             sample_width = handle.getsampwidth()
             sample_rate = handle.getframerate()
             frames = handle.getnframes()
+            expected_bytes = frames * channels * sample_width
+            actual_bytes = len(handle.readframes(frames))
+    except VoiceError:
+        raise
     except (wave.Error, EOFError, OSError) as error:
         raise VoiceError(f"invalid WAV audio: {error}", "INVALID_ARGUMENT") from None
     if channels < 1 or channels > 8 or sample_width not in {1, 2, 3, 4}:
         raise VoiceError("WAV audio has an unsupported channel or sample width", "INVALID_ARGUMENT")
-    if sample_rate < 8000 or frames <= 0:
+    if sample_rate < 8000 or sample_rate > 384000 or frames <= 0:
         raise VoiceError("WAV audio has an invalid sample rate or no frames", "INVALID_ARGUMENT")
+    if actual_bytes != expected_bytes:
+        raise VoiceError("WAV audio data is truncated or corrupt", "INVALID_ARGUMENT")
     duration_s = frames / float(sample_rate)
     if duration_s > max_seconds:
         raise VoiceError(f"WAV audio exceeds {max_seconds:g} seconds", "INVALID_ARGUMENT")
@@ -199,7 +207,7 @@ def _find_espeak() -> str | None:
 
 
 def _run_command(
-    argv: list[str], *, stdin_text: str | None, timeout_s: float
+    argv: list[str], *, stdin_text: str | None, timeout_s: float, label: str = "command"
 ) -> subprocess.CompletedProcess[str]:
     try:
         return subprocess.run(
@@ -213,7 +221,7 @@ def _run_command(
             check=False,
         )
     except subprocess.TimeoutExpired:
-        raise VoiceError("asr command timed out", "TIMEOUT") from None
+        raise VoiceError(f"{label} command timed out", "TIMEOUT") from None
     except OSError as error:
         raise VoiceError(f"command unavailable: {error}", "UNAVAILABLE") from None
 
@@ -240,7 +248,9 @@ class VoicePipeline:
             handle.write(bytes(wav))
         try:
             argv, _ = _render_argv(template, {"wav": str(path)}, (("wav", str(path)),))
-            process = _run_command(argv, stdin_text=None, timeout_s=self.asr.timeout_s)
+            process = _run_command(
+                argv, stdin_text=None, timeout_s=self.asr.timeout_s, label="asr"
+            )
         finally:
             with contextlib.suppress(OSError):
                 path.unlink()
@@ -344,7 +354,9 @@ def synthesize_speech(text: str, out_path: Path, config: TtsConfig) -> TtsResult
             if out_path.exists():
                 out_path.unlink()
         try:
-            process = _run_command(argv, stdin_text=stdin_text, timeout_s=config.timeout_s)
+            process = _run_command(
+                argv, stdin_text=stdin_text, timeout_s=config.timeout_s, label="tts"
+            )
         except VoiceError as error:
             last_error = str(error)
             continue

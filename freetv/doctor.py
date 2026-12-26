@@ -187,6 +187,11 @@ def check_fcitx5(env: dict[str, str]) -> dict[str, Any]:
         "installed": bool(binary), "version": version, "plugin": plugin,
         "addon_conf": addon_conf, "config_main": main_conf, "config_volcengine": volc_conf,
     }
+    from .voice_config import validate_fcitx5_config
+
+    config_probe = validate_fcitx5_config(env)
+    extra["config_valid"] = config_probe["ok"]
+    extra["config_issues"] = list(config_probe["issues"])
     if binary and plugin:
         return _check("fcitx5", "ok", f"fcitx5 {version or '(version unknown)'}; plugin at {plugin}", critical=False, **extra)
     if binary:

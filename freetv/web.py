@@ -137,15 +137,17 @@ class WebRemote:
             self.session.planner = self.agent
         return status
 
-    def command(self, text: Any, session_id: Any = "web") -> dict[str, Any]:
+    def command(self, text: Any, session_id: Any = "web", source: Any = "web") -> dict[str, Any]:
         if not isinstance(text, str) or not text.strip() or len(text) > 500:
             raise ValueError(
                 "text must be a non-empty string of at most 500 characters"
             )
         if not isinstance(session_id, str) or not session_id or len(session_id) > 100:
             raise ValueError("invalid session_id")
+        if source not in {"web", "voice"}:
+            raise ValueError("source must be 'web' or 'voice'")
         with self.lock:
-            result = self.session.run(text.strip(), session_id=session_id, source="web")
+            result = self.session.run(text.strip(), session_id=session_id, source=source)
             self.history.append(result)
         return result
 
@@ -554,7 +556,8 @@ class RemoteHandler(BaseHTTPRequestHandler):
             payload = self._payload()
             if path.path == "/api/command":
                 result = self.remote.command(
-                    payload.get("text"), payload.get("session_id", "web")
+                    payload.get("text"), payload.get("session_id", "web"),
+                    payload.get("source", "web"),
                 )
             elif path.path == "/api/agent/backend":
                 result = self.remote.set_agent_backend(payload.get("backend"))
