@@ -20,6 +20,16 @@ class KodiState:
         self.actions: list[str] = []
         self.inputs: list[str] = []
         self.seeked_to: int | None = None
+        self.audio_streams: list[dict[str, Any]] = [
+            {"index": 0, "name": "English", "language": "eng", "codec": "aac", "channels": 2},
+            {"index": 1, "name": "Japanese", "language": "jpn", "codec": "ac3", "channels": 6},
+        ]
+        self.subtitle_streams: list[dict[str, Any]] = [
+            {"index": 0, "name": "English", "language": "eng", "codec": "srt", "isdefault": True, "isforced": False},
+            {"index": 1, "name": "简体中文", "language": "chi", "codec": "ass", "isdefault": False, "isforced": False},
+        ]
+        self.selected_audio_index = 0
+        self.selected_subtitle_index = 0
         self.fail_methods: set[str] = set()
         self.lock = threading.Lock()
 
@@ -81,11 +91,30 @@ class KodiState:
             if method == "Player.GetProperties":
                 seconds = self.position()
                 total = 3600
-                return {
+                values = {
                     "speed": self.speed if self.playing else 0,
                     "time": {"hours": seconds // 3600, "minutes": seconds // 60 % 60, "seconds": seconds % 60, "milliseconds": 0},
                     "totaltime": {"hours": total // 3600, "minutes": total // 60 % 60, "seconds": total % 60, "milliseconds": 0},
+                    "percentage": round(seconds / total * 100.0, 2) if self.playing else 0.0,
+                    "audiostreams": [dict(stream) for stream in self.audio_streams],
+                    "subtitles": [dict(stream) for stream in self.subtitle_streams],
+                    "currentaudiostream": {"index": self.selected_audio_index},
+                    "currentsubtitle": {"index": self.selected_subtitle_index},
                 }
+                requested = params.get("properties") or ["speed", "time", "totaltime"]
+                return {key: values[key] for key in requested if key in values}
+            if method == "Player.SetAudioStream":
+                index = params.get("index")
+                if not any(stream["index"] == index for stream in self.audio_streams):
+                    raise RuntimeError("unknown audio stream")
+                self.selected_audio_index = index
+                return "OK"
+            if method == "Player.SetSubtitle":
+                index = params.get("index")
+                if index != -1 and not any(stream["index"] == index for stream in self.subtitle_streams):
+                    raise RuntimeError("unknown subtitle stream")
+                self.selected_subtitle_index = index
+                return "OK"
             if method == "Player.GetItem":
                 return {"item": {"label": Path(self.playing or "").stem, "file": self.playing, "type": "movie"}}
             if method == "Input.ExecuteAction":
@@ -103,14 +132,16 @@ class KodiHTTPServer(ThreadingHTTPServer):
 
 
 class KodiRequestHandler(BaseHTTPRequestHandler):
-    server: KodiHTTPServer
+    @property
+    def kodi_state(self) -> KodiState:
+        return self.server.kodi  # type: ignore[attr-defined]
 
     def do_POST(self) -> None:
         length = int(self.headers.get("Content-Length", "0"))
         request = json.loads(self.rfile.read(length))
         response: dict[str, Any] = {"jsonrpc": "2.0", "id": request.get("id")}
         try:
-            response["result"] = self.server.kodi.handle(request["method"], request.get("params") or {})
+            response["result"] = self.kodi_state.handle(request["method"], request.get("params") or {})
         except Exception as error:
             response["error"] = {"code": -32603, "message": str(error)}
         body = json.dumps(response, ensure_ascii=False).encode()
