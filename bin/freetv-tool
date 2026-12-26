@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ -n "${PYTHONPATH:-}" ]; then
+  PYTHONPATH="$ROOT:$PYTHONPATH"
+else
+  PYTHONPATH="$ROOT"
+fi
+export PYTHONPATH
+exec python3 -m freetv "$@"

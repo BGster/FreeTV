@@ -1,0 +1,19 @@
+[Unit]
+Description=FreeTV live screen stream (x11vnc + noVNC)
+After=freetv-kodi.service
+Requires=freetv-kodi.service
+
+[Service]
+Type=simple
+User=freetv
+Group=freetv
+Environment=HOME=/var/lib/freetv
+Environment=FREETV_XAUTHORITY=/var/lib/freetv/state/Xauthority
+Environment=FREETV_KODI_DISPLAY=99
+ExecStart=/usr/local/bin/freetv-vnc
+Restart=always
+RestartSec=3
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

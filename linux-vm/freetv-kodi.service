@@ -1,0 +1,20 @@
+[Unit]
+Description=FreeTV Kodi TV frontend
+After=local-fs.target
+
+[Service]
+Type=simple
+User=freetv
+Group=freetv
+Environment=HOME=/var/lib/freetv
+Environment=XAUTHORITY=/var/lib/freetv/state/Xauthority
+Environment=LIBGL_ALWAYS_SOFTWARE=1
+Environment=KODI_AE_SINK=ALSA
+Environment=LANG=C.UTF-8
+ExecStart=/usr/bin/xvfb-run -n 99 -f /var/lib/freetv/state/Xauthority -s "-screen 0 1280x720x24 -nolisten tcp" /usr/bin/kodi --standalone
+Restart=always
+RestartSec=3
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

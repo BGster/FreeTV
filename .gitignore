@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+*.apk
+.freetv/
+.freetv-evidence/
+.pytest_cache/
+.ruff_cache/
+android-demo/.gradle/
+android-demo/build/
+android-demo/app/build/
+android-demo/local.properties

@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FreeTV · Linux TV 控制台</title>
+<link rel="stylesheet" href="/static/console.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-logo">TV</div>
+    <div>FreeTV 控制台<small>Linux VM · Kodi · 真实 IPTV · noVNC 实时画面</small></div>
+  </div>
+  <div class="chips">
+    <span class="chip"><span class="dot on" id="vncDot"></span><span id="vncStatus">noVNC :6080 连接中…</span></span>
+    <span class="chip"><span class="dot on" id="tvDot"></span><span id="tvStatus">Kodi 检测中…</span></span>
+  </div>
+</header>
+
+<main class="layout">
+  <section class="stage">
+    <div class="tv-frame" id="tvFrameWrap">
+      <iframe id="tvFrame" title="TV 实时画面" allow="fullscreen; autoplay; clipboard-write" allowfullscreen></iframe>
+      <div class="tv-overlay">
+        <div class="overlay-row">
+          <div class="live-badge"><span class="pulse"></span><span id="currentChannel">等待选择频道</span></div>
+          <div class="overlay-actions">
+            <button class="overlay-btn" id="fullscreenBtn" type="button">全屏</button>
+            <button class="overlay-btn" id="openWindowBtn" type="button">新窗口打开画面</button>
+            <button class="overlay-btn" id="reconnectBtn" type="button">重新连接</button>
+          </div>
+        </div>
+        <div class="vnc-hint">主屏为 Kodi Xvfb :99 的真实 noVNC 画面 · 支持在画面内直接操作</div>
+      </div>
+    </div>
+
+    <div class="nowplaying">
+      <div class="nowplaying-main">
+        <div class="label">正在播放</div>
+        <div class="title" id="playingTitle">—</div>
+        <div class="meta" id="playingMeta">点击右侧频道或使用遥控器开始观看</div>
+      </div>
+      <div class="state-pill" id="playingState">IDLE</div>
+    </div>
+
+    <div class="panel">
+      <h2>TV 状态 <span class="hint" id="clock">—</span></h2>
+      <div class="meta" id="statusLine">正在连接 Kodi…</div>
+    </div>
+  </section>
+
+  <aside class="controls">
+    <section class="panel controller-panel">
+      <h2>
+        <span>控制器 <span class="hint" id="controllerHint">G9N9N 遥控器 · 三套主机手柄</span></span>
+        <span class="view-tabs" role="tablist" aria-label="控制器视图">
+          <button class="view-tab active" id="tabRemote" type="button" role="tab" aria-selected="true" data-view="remote">遥控器</button>
+          <button class="view-tab" id="tabGamepad" type="button" role="tab" aria-selected="false" data-view="gamepad">游戏手柄</button>
+        </span>
+      </h2>
+
+      <div class="controller-view" id="remoteView">
+        <div class="g9n9n-stage">
+          <div class="g9n9n-body" aria-label="Google TV Chromecast 遥控器 G9N9N">
+            <div class="g9-top">
+              <div class="dpad-ring" role="group" aria-label="环形方向键">
+                <span class="ring-track" aria-hidden="true"></span>
+                <button class="ring-btn up" type="button" data-remote="up" data-repeat="up" aria-label="上" title="上">▲</button>
+                <button class="ring-btn right" type="button" data-remote="right" data-repeat="right" aria-label="右" title="右">▶</button>
+                <button class="ring-btn down" type="button" data-remote="down" data-repeat="down" aria-label="下" title="下">▼</button>
+                <button class="ring-btn left" type="button" data-remote="left" data-repeat="left" aria-label="左" title="左">◀</button>
+                <button class="ring-ok" type="button" data-remote="select" aria-label="确认" title="OK / 确认">OK</button>
+              </div>
+            </div>
+
+            <div class="g9-row two">
+              <button class="pill-key nav-key" type="button" data-remote="back" title="返回（键盘 Esc / Backspace）">
+                <span class="key-glyph">←</span><span class="key-label">返回</span>
+              </button>
+              <button class="pill-key nav-key voice-key" type="button" id="assistantKey" title="小飞语音 / AI 指令">
+                <span class="key-glyph">✦</span><span class="key-label">小飞语音</span>
+              </button>
+            </div>
+
+            <div class="g9-row two">
+              <button class="pill-key nav-key" type="button" data-remote="home" title="主页（键盘 H）">
+                <span class="key-glyph">⌂</span><span class="key-label">主页</span>
+              </button>
+              <button class="pill-key nav-key" type="button" id="muteKey" data-remote="mute" title="静音（键盘 M）">
+                <span class="key-glyph">MUTE</span><span class="key-label">静音</span>
+              </button>
+            </div>
+
+            <div class="g9-quick" role="group" aria-label="媒体快捷牌键">
+              <button class="quick-card" type="button" id="quickIptv" data-jump="iptv"><span class="quick-dot iptv"></span>IPTV 直播</button>
+              <button class="quick-card" type="button" id="quickJellyfin" data-jump="jellyfin"><span class="quick-dot jellyfin"></span>Jellyfin 影库</button>
+              <button class="quick-card" type="button" id="quickGaming" data-jump="gaming"><span class="quick-dot gaming"></span>游戏模式</button>
+            </div>
+
+            <div class="g9-media" role="group" aria-label="媒体播放控制">
+              <button class="media-key" type="button" data-remote="play_pause" title="播放 / 暂停（空格）"><b>▶Ⅱ</b><span>播放</span></button>
+              <button class="media-key" type="button" data-remote="stop" title="停止"><b>■</b><span>停止</span></button>
+              <button class="media-key" type="button" data-remote="info" title="信息（I）"><b>ⓘ</b><span>信息</span></button>
+              <button class="media-key" type="button" data-remote="context_menu" title="上下文菜单"><b>☰</b><span>菜单</span></button>
+            </div>
+
+            <div class="g9-channels" role="group" aria-label="频道与快进退">
+              <button class="mini-key" type="button" id="prevChannel" title="上一台">‹ 上一台</button>
+              <button class="mini-key" type="button" id="nextChannel" title="下一台">下一台 ›</button>
+              <button class="mini-key" type="button" data-remote="seek_backward" title="快退 10 秒">« 10s</button>
+              <button class="mini-key" type="button" data-remote="seek_forward" title="快进 10 秒">10s »</button>
+            </div>
+
+            <div class="g9-row two g9-bottom">
+              <button class="pill-key system-key" type="button" id="powerBtn" title="电源 / 休眠：停止播放或退出游戏">
+                <span class="key-glyph">⏻</span><span class="key-label">电源 · 待机</span>
+              </button>
+              <button class="pill-key system-key" type="button" id="inputBtn" title="输入源：TV ↔ 游戏模式">
+                <span class="key-glyph">⇄</span><span class="key-label">输入源 TV⇄游戏</span>
+              </button>
+            </div>
+
+            <div class="g9-brand">Chromecast <span>Google TV</span></div>
+          </div>
+
+          <div class="volume-rocker" role="group" aria-label="右侧边音量翘板">
+            <button class="rocker-key plus" type="button" id="volumeUp" title="音量 +（键盘 +）" aria-label="音量加">＋</button>
+            <button class="rocker-key minus" type="button" id="volumeDown" title="音量 −（键盘 −）" aria-label="音量减">−</button>
+            <div class="rocker-readout"><span id="volumeLevel">VOL 30</span></div>
+          </div>
+        </div>
+        <div class="g9-hint">键盘：方向键 / Enter / Esc / H / I / M / 空格 / + / − · 右侧翘板为 G9N9N 标志性侧边音量键</div>
+      </div>
+
+      <div class="controller-view" id="gamepadView" hidden>
+        <div class="pad-toolbar">
+          <div class="layout-switch" role="group" aria-label="手柄布局切换">
+            <button class="layout-btn active" type="button" data-layout="xbox" aria-pressed="true">Xbox</button>
+            <button class="layout-btn" type="button" data-layout="switch" aria-pressed="false">Switch</button>
+            <button class="layout-btn" type="button" data-layout="playstation" aria-pressed="false">PlayStation</button>
+          </div>
+          <label class="checkbox-label pad-kb-toggle"><input type="checkbox" id="keyboardGameToggle"> 游戏键盘直通</label>
+          <button class="small-btn" type="button" id="keyHintToggle">键位对照</button>
+        </div>
+        <div class="pad-link-row">
+          <span class="pad-chip" id="gamepadDetected">未检测到实体手柄</span>
+          <span class="pad-chip" id="gamepadLayoutLabel">Xbox 布局</span>
+          <span class="pad-chip" id="gamepadLastAction">等待输入</span>
+        </div>
+        <div class="pad-key-overlay" id="keyHintOverlay" hidden>
+          <div><kbd>↑↓←→</kbd> / <kbd>W A S D</kbd> 方向</div>
+          <div><kbd>J</kbd> A / ✕ · <kbd>K</kbd> B / ○ · <kbd>U</kbd> X / □ · <kbd>I</kbd> Y / △</div>
+          <div><kbd>Q</kbd> L/LB/L1 · <kbd>E</kbd> R/RB/R1 · <kbd>Z</kbd> L2/LT/ZL · <kbd>C</kbd> R2/RT/ZR</div>
+          <div><kbd>Enter</kbd> Start · <kbd>Backspace</kbd> Select · <kbd>M</kbd> Home/Menu</div>
+          <div><kbd>F</kbd> 快进 · <kbd>R</kbd> 倒带 · <kbd>5</kbd> 存档 · <kbd>9</kbd> 读档</div>
+        </div>
+        <div class="pad-shell" id="gamepadShell" data-layout="xbox">
+          <div class="pad-shoulders" id="padShoulders"></div>
+          <div class="pad-main">
+            <div class="pad-side left">
+              <div class="stick-zone" id="padLeftStick" data-stick="left"></div>
+              <div class="dpad-cluster" id="padDpad" aria-label="十字键"></div>
+            </div>
+            <div class="pad-center" id="padCenter"></div>
+            <div class="pad-side right">
+              <div class="face-cluster" id="padFaces" aria-label="动作键"></div>
+              <div class="stick-zone" id="padRightStick" data-stick="right"></div>
+            </div>
+          </div>
+          <div class="pad-utilities" id="padUtilities" aria-label="系统与模拟器快捷键"></div>
+        </div>
+        <div class="pad-hint">支持鼠标拖动摇杆（超死区映射方向）、按压保持、键盘直通与 HTML5 Gamepad 实体手柄自动转发。</div>
+      </div>
+    </section>
+
+    <section class="panel" id="iptvPanel">
+      <h2>
+        <span>真实 IPTV 频道 <span id="channelCount">0</span></span>
+        <button class="sync-btn" id="syncBtn" type="button">刷新直播源</button>
+      </h2>
+      <div class="sync-status" id="syncStatus">从公开 IPTV 源拉取并探活当前网络可播放频道。</div>
+      <div class="channel-list" id="channelList"><div class="empty-hint">正在加载频道…</div></div>
+      <details open id="localMediaDetails">
+        <summary>本地媒体 <span id="mediaCount">0</span></summary>
+        <div class="media-list" id="mediaList"></div>
+      </details>
+      <details open id="jellyfinDetails">
+        <summary>Jellyfin 影库 <span id="jellyfinCount">0</span></summary>
+        <div class="media-list" id="jellyfinList"></div>
+      </details>
+    </section>
+
+    <section class="panel" id="gamingPanel">
+      <h2>
+        <span>游戏模式 <span class="hint" id="gamingMode">检测中…</span></span>
+        <button class="sync-btn" id="gamingStopBtn" type="button">返回电视</button>
+      </h2>
+      <div class="sync-status" id="gamingStatus">通过 RetroArch 在主屏 Xvfb :99 直接运行游戏；进入游戏模式会暂停 Kodi 并接管画面。</div>
+      <div class="remote-row">
+        <button class="remote-btn small accent" type="button" id="gamingLaunchBtn">启动游戏</button>
+        <select id="gamingGameSelect" aria-label="选择游戏"></select>
+      </div>
+      <details id="gamingLibraryDetails">
+        <summary>核心与游戏库 <span id="gamingCount">0 核心 / 0 游戏</span></summary>
+        <div class="media-list" id="gamingLibrary"></div>
+      </details>
+      <details id="gamingConfigDetails">
+        <summary>性能与显示配置</summary>
+        <div class="remote-row">
+          <label class="voice-label" for="gamingDriver" style="margin:0">视频驱动</label>
+          <select id="gamingDriver">
+            <option value="gl">gl</option>
+            <option value="sdl2">sdl2</option>
+            <option value="vulkan">vulkan</option>
+          </select>
+          <label class="voice-label" for="gamingAspect" style="margin:0">宽高比</label>
+          <select id="gamingAspect">
+            <option value="4:3">4:3</option>
+            <option value="16:9">16:9</option>
+          </select>
+        </div>
+        <div class="remote-row">
+          <label class="checkbox-label"><input type="checkbox" id="gamingVsync"> 垂直同步</label>
+          <label class="checkbox-label"><input type="checkbox" id="gamingSmooth"> 画面平滑</label>
+          <label class="voice-label" for="gamingFrameDelay" style="margin:0">帧延迟</label>
+          <input id="gamingFrameDelay" type="number" min="0" max="30" value="0" style="width:64px">
+          <button class="small-btn" id="gamingConfigApply" type="button">保存配置</button>
+        </div>
+      </details>
+    </section>
+
+    <section class="panel" id="assistantPanel">
+      <h2>AI 助手 · 小飞 <span class="hint">文字 / Fcitx5 语音直输 / WAV 兜底</span></h2>
+      <div class="agent-bar">
+        <span class="agent-pill" id="agentPill">Agent 运行时检测中…</span>
+        <select id="agentBackend" aria-label="Agent 后端">
+          <option value="auto">Auto</option>
+          <option value="orca">Orca</option>
+          <option value="pi">Pi Agent</option>
+          <option value="magpie">Magpie</option>
+          <option value="rules">Rules</option>
+        </select>
+      </div>
+      <div class="voice-label" id="agentTrace">最近指令的后端与工具调用会显示在这里。</div>
+      <div class="assistant-log" id="assistantLog"></div>
+      <div class="assistant-input">
+        <textarea id="command" rows="2" placeholder="例如：小飞，播放流浪地球"></textarea>
+        <button class="send-btn" id="send" type="button">发送</button>
+      </div>
+      <div class="quick-row">
+        <button class="small-btn" type="button" data-text="小飞，打开 Kodi">打开 Kodi</button>
+        <button class="small-btn" type="button" data-text="小飞，播放流浪地球">播放流浪地球</button>
+        <button class="small-btn" type="button" data-text="小飞，现在在播放什么">现在播放什么</button>
+      </div>
+      <div class="voice-block">
+        <div class="voice-label">语音文本直输（Fcitx5 豆包语音输入上屏后发送）</div>
+        <textarea id="voiceText" rows="2" placeholder="用 Fcitx5 语音输入上屏文本，按 Enter 或自动发送"></textarea>
+        <div class="voice-row">
+          <button class="small-btn" id="sendVoiceText" type="button">发送文本</button>
+          <label class="checkbox-label"><input type="checkbox" id="autoSend"> 自动发送</label>
+          <span class="voice-label" style="margin:0">默认手动发送；勾选或打开 ?autosend=1 后停顿约 0.8 秒自动提交到 /api/command。</span>
+        </div>
+        <div class="voice-row">
+          <input id="wavFile" type="file" accept="audio/wav,.wav" style="max-width:210px">
+          <button class="small-btn" id="sendWav" type="button">上传 WAV 识别</button>
+          <button class="small-btn" id="holdTalk" type="button">按住说话（上传 WAV）</button>
+        </div>
+      </div>
+      <div id="response">小飞已就绪。</div>
+    </section>
+  </aside>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="/static/console.js"></script>
+<script src="/static/remote-g9n9n.js"></script>
+<script src="/static/gamepad-ux.js"></script>
+</body>
+</html>

@@ -1,0 +1,31 @@
+vmType: vz
+arch: aarch64
+cpus: 4
+memory: 4GiB
+disk: 20GiB
+images:
+  - location: https://mirror.sysu.edu.cn/ubuntu-cloud-images/releases/24.04/release-20261213/ubuntu-24.04-server-cloudimg-arm64.img  # yamllint disable-line rule:line-length
+    arch: aarch64
+    digest: sha256:ea34206e23c020547e9545654f3ac9369bfd6e02b5d29e0686b143a14cbe73a7  # yamllint disable-line rule:line-length
+mounts:
+  - location: "/path/to/FreeTV" # Replaced by scripts/linux-vm-start.sh.
+    mountPoint: /tmp/freetv
+    writable: true
+portForwards:
+  - guestIP: 0.0.0.0
+    guestPort: 8080
+    hostIP: 127.0.0.1
+    hostPort: 8080
+  - guestIP: 0.0.0.0
+    guestPort: 8090
+    hostIP: 127.0.0.1
+    hostPort: 8090
+  - guestIP: 0.0.0.0
+    guestPort: 6080
+    hostIP: 127.0.0.1
+    hostPort: 6080
+ssh:
+  forwardAgent: false
+containerd:
+  system: false
+  user: false
