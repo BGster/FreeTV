@@ -28,12 +28,12 @@
 
 ### 发布确认（人门②）
 
-`develop → main`、建 PR、tag、部署、改写远端历史，必须由用户当次显式触发；
+`develop → master`、建 PR、tag、部署、改写远端历史，必须由用户当次显式触发；
 `feature → develop` 集成不是人门：独立核验通过后自动 rebase 合并并 push。
 
 ## 3. 分支与泳道
 
-- 分支：`feature/<slug>` → `develop` → `main`（`main` 为发布主干）。
+- 分支：`feature/<slug>` → `develop` → `master`（`master` 为发布主干）。
 - 每个需求用语义化 kebab-case feature 名作唯一标识，不写顺序需求编号（如 rNN）；分支、commit、台账、文档、测试名统一使用。
 - 每个需求在独立 worktree（`~/tmp/worktrees/freetv/<slug>`）与 `feature/<slug>` 分支工作；主检出保持干净，收尾清理。
 - 一切合并用 `--no-ff`；`feature → develop` 先 rebase 对齐再合入；`develop` 类集成分支的 push 自动执行，不逐次请示。
