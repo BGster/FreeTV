@@ -23,6 +23,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+from .rom_library import RomLibrary
 from .transport import TransportError
 
 DEFAULT_GAMES_DIR = Path("/var/lib/freetv/games")
@@ -412,6 +413,18 @@ class GamingManager:
                     }
                 )
         return result
+
+    def rom_library(self) -> RomLibrary:
+        """Access the safe ROM catalogue / save-state manager for this games dir."""
+        return RomLibrary(self.games_dir)
+
+    def roms(self) -> list[dict[str, Any]]:
+        """Whitelisted ROMs with libretro core hints and SHA256 digests."""
+        return self.rom_library().scan_roms()
+
+    def save_groups(self) -> list[dict[str, Any]]:
+        """RetroArch save states / SRAM grouped by game."""
+        return self.rom_library().list_saves()
 
     # ---------- process / runtime state ----------
 

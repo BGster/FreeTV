@@ -129,6 +129,10 @@ def _parser() -> argparse.ArgumentParser:
     iptv.add_argument("--probe-limit", type=int, default=120, help="maximum candidate channels to probe")
     iptv.add_argument("--max-probe-ms", type=float, default=None,
                       help="slow-source threshold in ms (default: FREETV_IPTV_MAX_PROBE_MS or 4000)")
+    iptv.add_argument("--health-check", action="store_true",
+                      help="persist channel health state and quarantine repeatedly failing sources")
+    iptv.add_argument("--cache-path", type=Path, default=None,
+                      help="channel health cache path (default: <output dir>/iptv-health.json)")
     return parser
 
 
@@ -242,6 +246,7 @@ def main(argv: list[str] | None = None) -> int:
                 max_channels=options.max_channels, timeout=options.timeout,
                 workers=options.workers, probe_limit=options.probe_limit,
                 max_probe_ms=options.max_probe_ms,
+                health_cache=options.cache_path, health_check=options.health_check,
             )
         except ValueError as error:
             result = {"ok": False, "error": {"code": "INVALID_ARGUMENT", "message": str(error)}}

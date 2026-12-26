@@ -17,6 +17,7 @@ DEFAULT_ITEMS: list[dict[str, Any]] = [
     {"Name": "小飞测试专辑", "ProductionYear": 2024, "Type": "Audio", "MediaType": "Audio", "Id": "jf-audio-1"},
 ]
 _STREAM = re.compile(r"^/(Videos|Audio)/([^/]+)/stream$")
+_ITEM = re.compile(r"^/(?:Users/([^/]+)/)?Items/([^/]+)$")
 
 
 class FakeJellyfinState:
@@ -48,17 +49,50 @@ class FakeJellyfinState:
                 return 401, {"error": "unauthorized"}
         terms = [part for part in " ".join(query.get("SearchTerm", [])).split() if part]
         limit = 20
+        start_index = 0
         try:
             limit = max(1, min(int(query.get("Limit", ["20"])[0]), 100))
         except ValueError:
             limit = 20
+        try:
+            start_index = max(0, int(query.get("StartIndex", ["0"])[0]))
+        except ValueError:
+            start_index = 0
+        include_types = {
+            part.strip().casefold()
+            for value in query.get("IncludeItemTypes", [])
+            for part in value.split(",") if part.strip()
+        }
         matched: list[dict[str, Any]] = []
         for item in self.items:
             haystack = f"{item.get('Name', '')} {item.get('OriginalTitle', '')}".casefold()
             if terms and not all(term.casefold() in haystack for term in terms):
                 continue
+            if include_types:
+                item_types = {
+                    str(item.get('Type') or '').casefold(),
+                    str(item.get('MediaType') or '').casefold(),
+                }
+                if not (item_types & include_types):
+                    continue
             matched.append(item)
-        return 200, {"Items": matched[:limit], "TotalRecordCount": len(matched), "StartIndex": 0}
+        page = matched[start_index:start_index + limit]
+        return 200, {"Items": page, "TotalRecordCount": len(matched), "StartIndex": start_index}
+
+    def get_item(self, path: str, item_id: str, query: dict[str, list[str]], token: str | None) -> tuple[int, dict[str, Any]]:
+        with self.lock:
+            self.requests.append({
+                "path": path, "query": {key: list(value) for key, value in query.items()},
+                "authorized": token == self.api_key,
+            })
+            if self.fail_status:
+                return self.fail_status, {"error": "synthetic jellyfin failure"}
+            if token != self.api_key:
+                return 401, {"error": "unauthorized"}
+        item = next((row for row in self.items if row.get("Id") == item_id), None)
+        if item is None:
+            return 404, {"error": "unknown item"}
+        return 200, dict(item)
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -93,6 +127,15 @@ class _Handler(BaseHTTPRequestHandler):
                     return
         if parsed.path == "/Items":
             status, payload = self.state.search(parsed.path, query, self.headers.get("X-Emby-Token"))
+            self._json(status, payload)
+            return
+        detail = _ITEM.match(parsed.path)
+        if detail:
+            user_id, item_id = detail.group(1), detail.group(2)
+            if user_id is not None and user_id != self.state.user_id:
+                self._json(404, {"error": "unknown user"})
+                return
+            status, payload = self.state.get_item(parsed.path, item_id, query, self.headers.get("X-Emby-Token"))
             self._json(status, payload)
             return
         stream = _STREAM.match(parsed.path)
