@@ -7,7 +7,12 @@ import json
 import os
 from pathlib import Path
 
-from freetv.agent_runtime import probe_backend, probe_mcp_server
+from freetv.agent_runtime import (
+    ARCHITECTURE,
+    probe_agent_stack,
+    probe_backend,
+    probe_mcp_server,
+)
 
 
 def load_env_file(path: Path) -> dict[str, str]:
@@ -37,9 +42,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.env_file:
         env.update(load_env_file(Path(args.env_file)))
     state_dir = Path(args.state_dir)
+    stack = probe_agent_stack(env)
     report = {
         "state_dir": str(state_dir),
+        "architecture": ARCHITECTURE,
         "backends": {name: probe_backend(name, env) for name in ("rules", "orca", "pi", "magpie")},
+        "agent_stack": stack,
+        "layers": stack["layers"],
+        "effective_chain": stack["effective_chain"],
+        "degrade_reason": stack["degrade_reason"],
         "mcp_server": probe_mcp_server(),
     }
     if args.json:
@@ -51,6 +62,15 @@ def main(argv: list[str] | None = None) -> int:
         version = info.get("version") or "-"
         detail = info.get("detail") or ""
         print(f"[agent-runtimes] {name}: {state} ({installed}, version={version}) {detail}".rstrip())
+    for name in ("magpie", "pi", "orca"):
+        layer = report["layers"][name]
+        status = "ready" if layer.get("ready") else "not-ready"
+        detail = layer.get("detail") or ""
+        print(f"[agent-runtimes] layer:{name}: {status} {detail}".rstrip())
+    chain = " -> ".join(report["effective_chain"])
+    print(f"[agent-runtimes] agent_stack: {'ready' if stack.get('available') else 'unavailable'} chain={chain}")
+    if report["degrade_reason"]:
+        print(f"[agent-runtimes] degrade: {report['degrade_reason']}")
     mcp = report["mcp_server"]
     print(f"[agent-runtimes] mcp_server: {'ok' if mcp.get('available') else 'unavailable'} tools={mcp.get('tool_count', 0)}")
     return 0

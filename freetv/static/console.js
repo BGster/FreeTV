@@ -9,7 +9,7 @@ const remoteLabels = {
 const vncUrl = location.protocol + "//" + location.hostname +
   ":6080/vnc.html?autoconnect=true&resize=scale&view_only=false&quality=6&compression=2";
 
-const agentLabels = { auto: "Auto", orca: "Orca", pi: "Pi Agent", magpie: "Magpie", rules: "Rules" };
+const agentLabels = { stack: "组合栈 Stack", auto: "Auto", orca: "Orca", pi: "Pi Agent", magpie: "Magpie", rules: "Rules" };
 const gamingLabels = {
   a: "A", b: "B", x: "X", y: "Y", start: "Start", select: "Select",
   up: "上", down: "下", left: "左", right: "右", l: "L", r: "R",
@@ -498,10 +498,36 @@ function agentTrace(result) {
   const used = planner.used || "-";
   let text = "后端：" + (agentLabels[used] || used);
   if (requested !== used) text += "（请求 " + (agentLabels[requested] || requested) + "）";
+  if (planner.effective_chain && planner.effective_chain.length) text += " · 链路：" + planner.effective_chain.join(" → ");
   if (planner.fallback_reason) text += " · 降级：" + planner.fallback_reason;
+  if (planner.degrade_reason) text += " · 原因：" + planner.degrade_reason;
   const tools = (result.results || []).map(item => item.tool + (item.ok ? " ✓" : " ✗"));
   if (tools.length) text += " · 工具：" + tools.join("、");
   return text;
+}
+
+function renderAgentLayer(id, label, layer) {
+  const node = $(id);
+  if (!node) return;
+  const ready = Boolean(layer && (layer.ready || layer.available));
+  const detail = (layer && layer.detail) || "";
+  node.textContent = label + "：" + (ready ? "就绪" : "未就绪") + (detail ? " · " + detail : "");
+  node.dataset.ready = ready ? "true" : "false";
+}
+
+function renderAgentStack(status) {
+  const layers = status.layers || {};
+  renderAgentLayer("layerMagpie", "Magpie 网关", layers.magpie);
+  renderAgentLayer("layerPi", "Pi 运行时", layers.pi);
+  renderAgentLayer("layerOrca", "Orca 包装层", layers.orca);
+  const chainNode = $("agentChain");
+  if (!chainNode) return;
+  const chain = (status.effective_chain || []).join(" → ") || "-";
+  let text = "生效链路：" + chain;
+  if (status.model_source) text += " · 模型来源：" + status.model_source;
+  if (status.wrapper_mode) text += " · 包装层：" + status.wrapper_mode;
+  if (status.degrade_reason) text += " · 降级原因：" + status.degrade_reason;
+  chainNode.textContent = text;
 }
 
 async function refreshAgent() {
@@ -510,19 +536,22 @@ async function refreshAgent() {
   try {
     const status = await api("/api/agent/status");
     const select = requireNode("agentBackend");
-    ["auto", "orca", "pi", "magpie", "rules"].forEach(name => {
+    ["stack", "auto", "orca", "pi", "magpie", "rules"].forEach(name => {
       const option = select.querySelector('option[value="' + name + '"]');
       const probe = status.backends && status.backends[name];
-      const available = name === "auto" || name === "rules" || Boolean(probe && probe.available);
+      const available = name === "stack" || name === "auto" || name === "rules" || Boolean(probe && probe.available);
       if (option) option.textContent = (agentLabels[name] || name) + (available ? "" : " (未安装)");
     });
     select.value = status.configured_backend;
     const configured = agentLabels[status.configured_backend] || status.configured_backend;
     const active = agentLabels[status.active_backend] || status.active_backend;
-    pill.textContent = "Agent · " + configured + " → " + active + " · MCP " + status.mcp_tool_count + " 工具";
+    const chain = (status.effective_chain || []).join(" → ");
+    pill.textContent = "Agent · " + configured + " → " + active +
+      (chain ? " [" + chain + "]" : "") + " · MCP " + status.mcp_tool_count + " 工具";
     pill.title = Object.keys(status.backends || {}).map(name =>
       name + ": " + (status.backends[name].available ? "可用" : (status.backends[name].detail || "不可用"))
     ).join("\n");
+    renderAgentStack(status);
   } catch {
     pill.textContent = "Agent 状态不可用";
   }

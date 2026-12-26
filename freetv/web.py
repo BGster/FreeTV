@@ -74,7 +74,7 @@ class WebRemote:
                 manifest=ToolManifest(manifest_path),
                 backend="linux",
                 timeout_s=planner_timeout_s,
-                initial_backend=os.environ.get("FREETV_AGENT_BACKEND") or "rules",
+                initial_backend=os.environ.get("FREETV_AGENT_BACKEND") or "stack",
             )
         if gaming is not None:
             self.gaming = gaming

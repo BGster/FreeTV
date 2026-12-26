@@ -10,20 +10,32 @@ import shlex
 import shutil
 import signal
 import subprocess
-import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from .agent_stack import (
+    ARCHITECTURE,
+    MagpieLayer,
+    OrcaWrapperLayer,
+    PiRuntimeLayer,
+    build_stack_trace,
+    inspect_stack,
+    parse_pi_output,
+    probe_agent_stack,
+    resolve_stack,
+)
 from .manifest import ToolManifest
 from .orca_planner import ROOT, OrcaPlanner
 from .planner import PlannerError, ScriptedPlanner
 from .util import read_json, utc_iso, write_json_atomic
 
 BACKENDS = ("rules", "orca", "pi", "magpie")
-CONFIG_BACKENDS = ("auto", *BACKENDS)
+CONFIG_BACKENDS = ("stack", "auto", *BACKENDS)
 AUTO_PRIORITY = ("orca", "pi", "magpie")
+DEFAULT_CONFIG_BACKEND = "stack"
 _KINDS = {"launch", "media", "volume", "observe", "message"}
 _UNSET = object()
 
@@ -224,17 +236,24 @@ def _validate_http_url(url: str) -> str:
 
 
 def _gateway_health(gateway: str, key: str, timeout: float) -> tuple[bool, str]:
-    try:
-        url = _validate_http_url(_gateway_base(gateway) + "/models")
-        headers = {"Authorization": f"Bearer {key}"} if key else {}
-        status, _body = _http_request(url, headers=headers, timeout=max(0.2, timeout))
-    except (OSError, ValueError, http.client.HTTPException) as error:
-        return False, f"gateway unreachable: {error}"
-    if status in (401, 403):
-        return False, f"gateway rejected credentials (HTTP {status})"
-    if status < 500:
-        return True, f"gateway reachable (HTTP {status})"
-    return False, f"gateway returned HTTP {status}"
+    base = _gateway_base(gateway)
+    validate_url = _validate_http_url(base + "/models")
+    origin = base[:-3] if base.endswith("/v1") else base
+    candidates = [validate_url, _validate_http_url(origin.rstrip("/") + "/health")]
+    headers = {"Authorization": f"Bearer {key}"} if key else {}
+    reasons: list[str] = []
+    for url in candidates:
+        try:
+            status, _body = _http_request(url, headers=headers, timeout=max(0.2, timeout))
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            reasons.append(f"{url}: {error}")
+            continue
+        if status in (401, 403):
+            return False, f"gateway rejected credentials (HTTP {status})"
+        if status < 500:
+            return True, f"gateway reachable (HTTP {status})"
+        reasons.append(f"{url}: HTTP {status}")
+    return False, f"gateway unreachable: {'; '.join(reasons) if reasons else gateway}"
 
 
 def probe_magpie(env: dict[str, str] | None = None, timeout: float = 2.0) -> dict[str, Any]:
@@ -467,70 +486,37 @@ class _CliPlanner:
 class PiPlanner(_CliPlanner):
     label = "Pi Agent"
 
-    def _prepare(self) -> dict[str, str]:
-        environment = _merged_env(self.env)
-        agent_dir = self.state_dir / "pi-agent"
-        agent_dir.mkdir(parents=True, exist_ok=True)
-        command = [sys.executable, "-m", "freetv", "--state-dir", str(self.state_dir.resolve())]
-        if self.backend != "fake":
-            command.extend(["--backend", self.backend])
-        command.extend(["mcp", "--read-only"])
-        mcp_config = {
-            "mcpServers": {
-                "freetv": {
-                    "command": command[0],
-                    "args": command[1:],
-                    "env": {"PYTHONPATH": str(ROOT)},
-                    "description": "FreeTV TV control tools (read-only schema discovery during planning)",
-                    "exposure": "deferred",
-                }
-            }
-        }
-        config_path = self.state_dir / "pi-agent-mcp.json"
-        write_json_atomic(config_path, mcp_config)
-        self._mcp_config_path = config_path
-        source_raw = environment.get("FREETV_PI_SOURCE_AGENT_DIR") or environment.get("PI_CODING_AGENT_DIR")
-        source = Path(source_raw) if source_raw else _home(environment) / ".pi" / "agent"
-        for name in ("auth.json", "models.json"):
-            source_file = source / name
-            target = agent_dir / name
-            if source_file.is_file() and not target.exists():
-                with contextlib.suppress(OSError):
-                    os.symlink(source_file, target)
-        self._agent_dir = agent_dir
-        return environment
+    def __init__(
+        self, state_dir: Path, *, timeout_s: float, scripted: Any,
+        manifest: ToolManifest, backend: str, env: dict[str, str],
+        magpie_config: dict[str, str] | None = None,
+    ) -> None:
+        super().__init__(
+            state_dir, timeout_s=timeout_s, scripted=scripted,
+            manifest=manifest, backend=backend, env=env,
+        )
+        self.magpie_config = magpie_config
+        self._layer: PiRuntimeLayer | None = None
 
-    def _command(self) -> list[str]:
-        environment = _merged_env(self.env)
-        argv, _explicit, path = _pi_paths(environment)
-        base = [path] if path else argv
-        if path and len(argv) > 1:
-            base = [path, *argv[1:]]
-        model = environment.get("FREETV_PI_MODEL", "").strip()
-        provider = environment.get("FREETV_PI_PROVIDER", "").strip()
-        api_key = environment.get("FREETV_PI_API_KEY", "").strip()
-        command = [
-            *base, "--print", "--mode", "text", "--no-session", "--no-extensions",
-            "--no-skills", "--no-prompt-templates", "--no-builtin-tools",
-            "--agent-dir", str(self._agent_dir), "--mcp-config", str(self._mcp_config_path),
-        ]
-        if model:
-            command.extend(["--model", model])
-        if provider and model:
-            command.extend(["--provider", provider])
-        if api_key and model:
-            command.extend(["--api-key", api_key])
-        return command
+    def cancel(self) -> None:
+        super().cancel()
+        layer = self._layer
+        if layer is not None:
+            layer.cancel()
 
     def plan(self, text: str, session: dict[str, Any]) -> dict[str, Any]:
-        environment = self._prepare()
-        command = [*self._command(), self._prompt(text, session)]
-        completed = self._run(command, self._prompt(text, session), environment, "PI_UNAVAILABLE", self.label)
+        layer = PiRuntimeLayer(
+            self.state_dir, env=self.env, timeout_s=self.timeout_s,
+            backend=self.backend, manifest=self.manifest,
+        )
+        self._layer = layer
+        if self._cancelled.is_set():
+            layer.cancel()
+        prompt = self._prompt(text, session)
         try:
-            plan = _extract_json_object(completed.stdout or "")
-        except (json.JSONDecodeError, ValueError, TypeError) as error:
-            raise PlannerError("PLANNER_INVALID_RESPONSE", "Pi Agent did not return a JSON plan") from error
-        return _validate_plan(plan, "pi")
+            return layer.plan(text, session, magpie_config=self.magpie_config, prompt=prompt)
+        finally:
+            self._layer = None
 
 
 class MagpiePlanner:
@@ -636,6 +622,12 @@ class AgentRuntime:
         self.config_path = Path(config_path) if config_path else self.state_dir / "agent-config.json"
         self._initial_backend = self._normalize(initial_backend) if initial_backend else None
         self._active_planner: Any | None = None
+        self._last_trace: list[dict[str, Any]] = []
+        self._last_configured: str | None = None
+        self._last_effective_chain: list[str] | None = None
+        self._last_model_source: str | None = None
+        self._last_degrade_reason: str | None = None
+        self._last_degrade: dict[str, Any] | None = None
         self._lock = threading.Lock()
 
     @staticmethod
@@ -662,7 +654,7 @@ class AgentRuntime:
     def _env_backend(self) -> str:
         environment = self._environment()
         raw = str(environment.get("FREETV_AGENT_BACKEND", "")).strip().lower()
-        return raw if raw in CONFIG_BACKENDS else "auto"
+        return raw if raw in CONFIG_BACKENDS else DEFAULT_CONFIG_BACKEND
 
     def configured_backend(self) -> str:
         if self._initial_backend:
@@ -676,37 +668,132 @@ class AgentRuntime:
     def name(self) -> str:
         return self.configured_backend()
 
+    def _legacy_resolution(
+        self, configured: str, probes: dict[str, dict[str, Any]], inspected: dict[str, Any]
+    ) -> dict[str, Any]:
+        layers = inspected["layers"]
+        wrapper_mode = inspected["wrapper"]["resolved_mode"]
+        timings = inspected["timings_ms"]
+        magpie_config = inspected["magpie_config"]
+        selection: dict[str, str] = {configured: "explicit"}
+        degrade: dict[str, Any] | None = None
+        model_source: str | None = None
+        chain: list[str] = ["rules"]
+        active = "rules"
+        if configured == "rules":
+            active, chain = "rules", ["rules"]
+        elif configured == "orca":
+            if probes["orca"]["available"]:
+                active, chain = "orca", ["orca"]
+            else:
+                degrade = {
+                    "layer": "orca", "code": "ORCA_UNAVAILABLE",
+                    "detail": probes["orca"].get("detail") or "orca unavailable", "fallback": "rules",
+                }
+        elif configured == "pi":
+            pi_ready = layers["pi"].get("ready")
+            if pi_ready:
+                active = "pi"
+                model_source = layers["pi"].get("model_source")
+                chain = ["orca", "pi", "magpie"] if model_source == "magpie" else ["orca", "pi"]
+                if model_source != "magpie":
+                    magpie_config = None
+            elif probes["pi"]["available"]:
+                active = "pi"
+                model_source = "pi_native"
+                magpie_config = None
+                chain = ["orca", "pi"]
+            else:
+                degrade = {
+                    "layer": "pi", "code": "PI_UNAVAILABLE",
+                    "detail": probes["pi"].get("detail") or "pi unavailable", "fallback": "rules",
+                }
+        elif configured == "magpie":
+            if probes["magpie"]["available"] or layers["magpie"]["available"]:
+                active, chain, model_source = "magpie", ["magpie"], "magpie"
+            else:
+                degrade = {
+                    "layer": "magpie", "code": "MAGPIE_UNAVAILABLE",
+                    "detail": probes["magpie"].get("detail") or "magpie unavailable", "fallback": "rules",
+                }
+        degrade_reason = None
+        if degrade:
+            degrade_reason = f"{degrade['layer']}: {degrade['detail']} ({degrade['code']}) -> fallback to rules"
+        return {
+            "architecture": ARCHITECTURE, "configured_backend": configured,
+            "active_backend": active, "effective_chain": chain, "model_source": model_source,
+            "degrade": degrade, "degrade_reason": degrade_reason,
+            "wrapper_mode": wrapper_mode, "layers": layers,
+            "magpie_config": magpie_config if active in {"pi", "magpie"} else None,
+            "timings_ms": dict(timings), "inspected": inspected,
+            "wrapper": inspected["wrapper"], "probes": probes, "selection": selection,
+        }
+
+    def _resolution(self, configured: str, environment: dict[str, str] | None = None) -> dict[str, Any]:
+        env = environment or self._environment()
+        probes = {name: probe_backend(name, env) for name in BACKENDS}
+        timeout = min(2.0, max(0.2, self.timeout_s))
+        inspected = inspect_stack(env, timeout=timeout)
+        if configured in {"stack", "auto", "rules"}:
+            resolution = resolve_stack(env, configured, timeout=timeout, inspected=inspected)
+            selection = {
+                "stack": (
+                    "available" if resolution["active_backend"] != "rules"
+                    else (resolution["degrade"]["detail"] if resolution.get("degrade") else "unavailable")
+                ),
+                "rules": "available",
+                **{
+                    name: "available" if probes[name]["available"] else (probes[name].get("detail") or "unavailable")
+                    for name in ("orca", "pi", "magpie")
+                },
+            }
+            resolution.update(probes=probes, selection=selection, inspected=inspected)
+            return resolution
+        resolution = self._legacy_resolution(configured, probes, inspected)
+        return resolution
+
     def _resolve(self, configured: str) -> tuple[str, dict[str, str]]:
-        environment = self._environment()
-        selection: dict[str, str] = {}
-        if configured != "auto":
-            selection[configured] = "explicit"
-            return configured, selection
-        for candidate in AUTO_PRIORITY:
-            probe = probe_backend(candidate, environment)
-            selection[candidate] = "available" if probe["available"] else (probe.get("detail") or "unavailable")
-            if probe["available"]:
-                return candidate, selection
-        return "rules", selection
+        resolution = self._resolution(configured)
+        return resolution["active_backend"], resolution["selection"]
 
     def status(self) -> dict[str, Any]:
-        environment = self._environment()
         configured = self.configured_backend()
-        probes = {name: probe_backend(name, environment) for name in BACKENDS}
+        resolution = self._resolution(configured)
+        probes = resolution["probes"]
         mcp = probe_mcp_server(self.manifest)
-        active, selection = self._resolve(configured)
-        available = ["auto", *[name for name in BACKENDS if probes[name]["available"]]]
+        available = ["stack", "auto", *[name for name in BACKENDS if probes[name]["available"]]]
+        trace = (
+            self._last_trace
+            if self._last_trace and self._last_configured == configured
+            else build_stack_trace(resolution)
+        )
+        has_last = bool(self._last_trace and self._last_configured == configured)
+        effective_chain = (
+            self._last_effective_chain if has_last and self._last_effective_chain is not None
+            else resolution["effective_chain"]
+        )
+        model_source = self._last_model_source if has_last else resolution["model_source"]
+        degrade_reason = self._last_degrade_reason if has_last else resolution["degrade_reason"]
+        degrade = self._last_degrade if has_last else resolution["degrade"]
         return {
+            "architecture": ARCHITECTURE,
             "configured_backend": configured,
-            "active_backend": active,
+            "active_backend": resolution["active_backend"],
             "available_backends": available,
             "env_backend": self._env_backend(),
             "persisted_backend": self._persisted(),
             "config_path": str(self.config_path),
             "backends": probes,
+            "layers": resolution["layers"],
+            "effective_chain": effective_chain,
+            "degrade_reason": degrade_reason,
+            "degrade": degrade,
+            "model_source": model_source,
+            "wrapper_mode": resolution["wrapper_mode"],
+            "stack_trace": trace,
             "mcp": mcp,
             "mcp_tool_count": mcp.get("tool_count", 0),
-            "selection": selection,
+            "selection": resolution["selection"],
         }
 
     def set_backend(self, backend: str) -> dict[str, Any]:
@@ -723,7 +810,7 @@ class AgentRuntime:
 
     cancel = reset_cancel
 
-    def _build(self, backend: str) -> Any:
+    def _build(self, backend: str, resolution: dict[str, Any] | None = None) -> Any:
         environment = self._environment()
         common = {
             "timeout_s": self.timeout_s, "scripted": self.scripted,
@@ -740,7 +827,10 @@ class AgentRuntime:
                 scripted=self.scripted, manifest=self.manifest, backend=self.backend,
             )
         if backend == "pi":
-            return PiPlanner(self.state_dir, **common)
+            magpie_config = None
+            if resolution and resolution.get("model_source") == "magpie":
+                magpie_config = resolution.get("magpie_config")
+            return PiPlanner(self.state_dir, **common, magpie_config=magpie_config)
         if backend == "magpie":
             return MagpiePlanner(self.state_dir, **common)
         raise ValueError(f"unsupported agent backend: {backend}")
@@ -756,18 +846,51 @@ class AgentRuntime:
         plan.update(_planner="rules", _fallback=fallback)
         return plan
 
+    def _finish_plan(
+        self, plan: dict[str, Any], resolution: dict[str, Any], *, configured: str,
+        effective_chain: list[str], model_source: str | None,
+        degrade_reason: str | None, trace: list[dict[str, Any]],
+        degrade: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        inspected = resolution.get("inspected") or {}
+        wrapper = inspected.get("orca_layer") or OrcaWrapperLayer(self.env)
+        wrapped = wrapper.wrap_plan(
+            plan, wrapper_mode=resolution.get("wrapper_mode") or "direct", trace=trace,
+            effective_chain=effective_chain, model_source=model_source,
+            degrade_reason=degrade_reason,
+        )
+        self._last_trace = [dict(entry) for entry in trace]
+        self._last_configured = configured
+        self._last_effective_chain = list(effective_chain)
+        self._last_model_source = model_source
+        self._last_degrade_reason = degrade_reason
+        self._last_degrade = dict(degrade) if degrade else None
+        return wrapped
+
     def plan(self, text: str, session: dict[str, Any]) -> dict[str, Any]:
         configured = self.configured_backend()
-        backend, _selection = self._resolve(configured)
-        if backend == "rules":
-            fallback = None if configured == "rules" else "NO_AGENT_RUNTIME"
-            return self._rules(text, session, fallback)
-        environment = self._environment()
-        probe = probe_backend(backend, environment)
+        resolution = self._resolution(configured)
+        active = resolution["active_backend"]
+        if active == "rules":
+            degrade = resolution.get("degrade") if configured != "rules" else None
+            if not self.fallback_to_scripted and configured != "rules":
+                detail = degrade or {"code": "NO_AGENT_RUNTIME", "detail": "no agent runtime available"}
+                raise PlannerError(detail["code"], detail["detail"])
+            fallback = degrade["code"] if degrade else None
+            plan = self._rules(text, session, fallback)
+            trace = build_stack_trace(
+                {**resolution, "effective_chain": ["rules"]}, degrade=degrade,
+            )
+            return self._finish_plan(
+                plan, resolution, configured=configured, effective_chain=["rules"],
+                model_source=None,
+                degrade_reason=resolution.get("degrade_reason") if degrade else None,
+                trace=trace, degrade=degrade,
+            )
+        backend = active
+        planner = self._build(backend, resolution)
+        started = time.monotonic()
         try:
-            if not probe["available"]:
-                raise PlannerError(self._unavailable_code(backend), probe.get("detail") or f"{backend} unavailable")
-            planner = self._build(backend)
             with self._lock:
                 self._active_planner = planner
             try:
@@ -777,13 +900,63 @@ class AgentRuntime:
                     self._active_planner = None
             if not isinstance(plan, dict):
                 raise PlannerError("PLANNER_INVALID_RESPONSE", f"{backend} planner returned an invalid plan")
-            plan = dict(plan)
-            plan.update(_planner=backend, _fallback=None)
-            return plan
         except PlannerError as error:
             if not self.fallback_to_scripted or error.code == "CANCELLED":
                 raise
-            return self._rules(text, session, error.code)
-
+            elapsed_ms = round((time.monotonic() - started) * 1000.0, 1)
+            degrade = {
+                "layer": backend, "code": error.code, "detail": str(error), "fallback": "rules",
+            }
+            degrade_reason = f"{backend}: {error} ({error.code}) -> fallback to rules"
+            plan = self._rules(text, session, error.code)
+            trace = build_stack_trace(
+                {**resolution, "effective_chain": ["rules"]}, pi_duration_ms=elapsed_ms,
+                degrade=degrade,
+            )
+            return self._finish_plan(
+                plan, resolution, configured=configured, effective_chain=["rules"],
+                model_source=None, degrade_reason=degrade_reason, trace=trace, degrade=degrade,
+            )
+        elapsed_ms = round((time.monotonic() - started) * 1000.0, 1)
+        plan = dict(plan)
+        plan.update(_planner=backend, _fallback=None)
+        chain = list(resolution["effective_chain"])
+        if backend == "orca" and chain != ["orca"]:
+            chain = ["orca"]
+        model_source = resolution.get("model_source") if backend in {"pi", "magpie"} else None
+        trace = build_stack_trace(
+            {**resolution, "effective_chain": chain, "model_source": model_source},
+            pi_duration_ms=elapsed_ms,
+        )
+        return self._finish_plan(
+            plan, resolution, configured=configured, effective_chain=chain,
+            model_source=model_source, degrade_reason=None, trace=trace,
+        )
     def response_text(self, kind: str, last_result: dict[str, Any] | None, fallback: str | None = None) -> str:
         return self.scripted.response_text(kind, last_result, fallback)
+
+
+__all__ = [
+    "ARCHITECTURE",
+    "AUTO_PRIORITY",
+    "BACKENDS",
+    "CONFIG_BACKENDS",
+    "DEFAULT_CONFIG_BACKEND",
+    "AgentRuntime",
+    "MagpieLayer",
+    "MagpiePlanner",
+    "OrcaWrapperLayer",
+    "PiPlanner",
+    "PiRuntimeLayer",
+    "build_stack_trace",
+    "inspect_stack",
+    "parse_pi_output",
+    "probe_agent_stack",
+    "probe_backend",
+    "probe_magpie",
+    "probe_mcp_server",
+    "probe_orca",
+    "probe_pi",
+    "probe_rules",
+    "resolve_stack",
+]

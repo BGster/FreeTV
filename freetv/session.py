@@ -128,7 +128,17 @@ class Stage0Session:
         calls = plan["calls"]
         used_planner = plan.get("_planner", requested_planner)
         fallback = plan.get("_fallback")
-        planner_info = {"requested": requested_planner, "used": used_planner, "fallback_reason": fallback}
+        planner_info = {
+            "requested": requested_planner, "used": used_planner, "fallback_reason": fallback,
+        }
+        stack_info = {
+            "effective_chain": plan.get("_effective_chain"),
+            "model_source": plan.get("_model_source"),
+            "degrade_reason": plan.get("_degrade_reason"),
+            "stack_trace": plan.get("_stack_trace"),
+        }
+        if any(value is not None for value in stack_info.values()):
+            planner_info.update(stack_info)
         if fallback:
             self.gateway.audit.record(
                 "planner.fallback", decision="fallback:scripted", result_status="ok",
