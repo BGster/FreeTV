@@ -4,6 +4,7 @@
 
 | feature | 标题 | 状态 | 最近更新 |
 | --- | --- | --- | --- |
+| [`peripherals-and-remote-sync`](peripherals-and-remote-sync.md) | P1-A 外设与遥控 UX 补全：G9N9N 初始音量/静音同步、实体手柄检测与 RetroArch/udev 生成、硬件移植前置体检、Gamepad API 映射可测化 | 完成（离线单测 262 项全绿；真机硬件体检待用户实跑） | 2026-12-26 |
 | [`agent-stack-magpie-pi-orca`](agent-stack-magpie-pi-orca.md) | 重构 Agent 为 Magpie → Pi → Orca 三层组合栈，逐层状态/降级、预编译安装与离线单测补齐（P0-A） | 完成（离线单测 192 项全绿；VM 联调待合入 develop 后由协调者验收） | 2026-12-26 |
 | [`voice-loop-closure`](voice-loop-closure.md) | P0-B 语音链路闭环：Fcitx5 arm64 安装/构建方案 + 豆包配置校验 + WAV/Web 语音全链路单测 | 已实现（219 tests 通过；待 VM 实测） | 2026-12-26 |
 | [`linux-controllers-ux`](linux-controllers-ux.md) | 集成 G9N9N Google TV 遥控器 UX 与 Xbox / Switch / PlayStation 三套游戏手柄 UX，前端模块化拆分与静态资源路由 | 完成（host 174 测试通过；Lima VM 验收与浏览器截图实测通过；待协调人集成） | 2026-12-25 |

@@ -396,6 +396,18 @@ class LinuxDeviceTransport(DeviceTransport):
             "playback": self._playback(players[0], selected.title, prefer_title=True),
         }
 
+    def volume_state(self) -> dict[str, Any]:
+        """Read current Kodi volume/muted without mutating playback state."""
+        properties = self._rpc("Application.GetProperties", {"properties": ["volume", "muted"]})
+        output: dict[str, Any] = {}
+        volume = properties.get("volume") if isinstance(properties, dict) else None
+        muted = properties.get("muted") if isinstance(properties, dict) else None
+        if isinstance(volume, int) and not isinstance(volume, bool):
+            output["volume"] = volume
+        if isinstance(muted, bool):
+            output["muted"] = muted
+        return output
+
     def set_volume(self, volume: int, stream: str) -> dict[str, Any]:
         previous = self._rpc("Application.GetProperties", {"properties": ["volume", "muted"]})
         self._rpc("Application.SetVolume", {"volume": volume})

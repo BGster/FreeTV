@@ -289,6 +289,13 @@ textarea:focus, input[type="text"]:focus { border-color: var(--accent); }
 .pill-key:active, .pill-key.pressed {
   transform: translateY(2px); box-shadow: 0 1px 0 #0b1119, 0 0 12px rgba(53, 208, 255, .3) inset; color: #8ff5ff;
 }
+.pill-key.muted {
+  background: linear-gradient(180deg, #7a2233 0%, #571626 60%, #3d0e19 100%);
+  border-color: #ff8fa3; color: #ffe1e6;
+}
+.pill-key.muted:hover {
+  background: linear-gradient(180deg, #8c2a3d 0%, #631a2c 60%, #46101d 100%); color: #fff;
+}
 .key-glyph { font-size: 14px; font-weight: 800; line-height: 1; letter-spacing: .02em; }
 .key-label { font-size: 11px; font-weight: 600; opacity: .92; }
 .voice-key { background: linear-gradient(180deg, #2f6fd8 0%, #1d4ca8 60%, #14357c 100%); border-color: #7fb4ff; }

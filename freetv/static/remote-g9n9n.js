@@ -4,13 +4,24 @@
   const api = window.FreeTV ? window.FreeTV.api : null;
   if (!api) return;
 
-  /* Keep the side rocker readout in sync with shared volume state. */
+  /* Keep the side rocker readout and mute key highlight in sync with shared state. */
   const readout = () => {
+    const state = window.FreeTV && window.FreeTV.state ? window.FreeTV.state : {};
     const level = $("volumeLevel");
-    if (!level) return;
-    const value = window.FreeTV && window.FreeTV.state ? window.FreeTV.state.volume : 30;
-    level.textContent = value + "%";
+    if (level) {
+      const raw = typeof state.volume === "number" && !Number.isNaN(state.volume) ? state.volume : 30;
+      const value = Math.max(0, Math.min(100, Math.round(raw)));
+      level.textContent = value + "%";
+    }
+    const muteKey = $("muteKey");
+    if (muteKey) {
+      const muted = Boolean(state.muted);
+      muteKey.classList.toggle("muted", muted);
+      muteKey.setAttribute("aria-pressed", muted ? "true" : "false");
+      muteKey.title = muted ? "已静音（点击取消静音）" : "静音（键盘 M）";
+    }
   };
+  window.FreeTV.syncRemoteIndicators = readout;
   setInterval(readout, 400);
   readout();
 
